@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideFlow · Redis Live</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg:      #080C14;
+      --surf:    #0E1420;
+      --card:    #121A28;
+      --panel:   #0A1020;
+      --border:  #1C2840;
+      --border2: #243352;
+      --text:    #C8D8F0;
+      --dim:     #5A7099;
+      --dim2:    #2E3F5C;
+
+      --cyan:  #00E5FF;  --cyan-bg:  rgba(0,229,255,.08);   --cyan-bd:  rgba(0,229,255,.2);
+      --lime:  #69FF8C;  --lime-bg:  rgba(105,255,140,.08);  --lime-bd:  rgba(105,255,140,.2);
+      --amber: #FFBC42;  --amber-bg: rgba(255,188,66,.08);   --amber-bd: rgba(255,188,66,.2);
+      --vio:   #B48EFF;  --vio-bg:   rgba(180,142,255,.08);  --vio-bd:   rgba(180,142,255,.2);
+      --rose:  #FF5C8A;  --rose-bg:  rgba(255,92,138,.08);   --rose-bd:  rgba(255,92,138,.2);
+
+      --mono: 'IBM Plex Mono', monospace;
+      --sans: 'IBM Plex Sans', sans-serif;
+      --r: 10px;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--sans); min-height: 100vh; }
+
+    /* NAV */
+    nav {
+      background: var(--surf);
+      border-bottom: 1px solid var(--border);
+      height: 52px;
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 200;
+    }
+    .nav-logo {
+      display: flex; align-items: center; gap: 10px;
+      font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--text);
+      letter-spacing: -.3px;
+    }
+    .nav-logo-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+    .nav-sep { width: 1px; height: 20px; background: var(--border2); }
+    .nav-tag {
+      font-family: var(--mono); font-size: 10px; font-weight: 600;
+      padding: 3px 8px; border-radius: 5px;
+    }
+    .tg-zset { background: var(--cyan-bg); color: var(--cyan); border: 1px solid var(--cyan-bd); }
+    .tg-hash { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-bd); }
+    .tg-str  { background: var(--vio-bg);   color: var(--vio);   border: 1px solid var(--vio-bd); }
+    .nav-r { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-family: var(--mono); font-size: 10px; font-weight: 700;
+      padding: 3px 10px; border-radius: 20px;
+    }
+    .badge-live { background: var(--lime-bg); color: var(--lime); border: 1px solid var(--lime-bd); }
+    .badge-demo { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-bd); }
+    .live-ring {
+      display: flex; align-items: center; gap: 6px;
+      font-family: var(--mono); font-size: 10px; font-weight: 700; color: var(--lime);
+    }
+    .live-ring span {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--lime); animation: pulse 1.4s infinite;
+    }
+    #ts { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+    .nav-btn {
+      background: var(--card); border: 1px solid var(--border2);
+      color: var(--dim); font-family: var(--sans); font-size: 11px; font-weight: 600;
+      padding: 5px 12px; border-radius: 7px; cursor: pointer;
+      text-decoration: none; display: inline-block; transition: color .15s;
+    }
+    .nav-btn:hover { color: var(--text); }
+
+    /* LAYOUT */
+    .page { padding: 20px 24px; max-width: 1640px; margin: 0 auto; }
+    .err {
+      background: var(--rose-bg); border: 1px solid var(--rose-bd);
+      border-radius: var(--r); padding: 10px 16px;
+      font-family: var(--mono); font-size: 11px; color: var(--rose);
+      margin-bottom: 16px; display: none;
+    }
+
+    /* STAT STRIP */
+    .stat-strip {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      gap: 12px; margin-bottom: 20px;
+    }
+    .stat {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--r); padding: 14px 16px;
+      display: flex; align-items: center; gap: 14px;
+    }
+    .stat-icon {
+      width: 38px; height: 38px; border-radius: 9px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; flex-shrink: 0;
+    }
+    .stat-body { flex: 1; min-width: 0; }
+    .stat-val { font-size: 26px; font-weight: 800; line-height: 1; margin-bottom: 2px; }
+    .stat-lbl { font-family: var(--mono); font-size: 9px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+    .stat-op  { font-family: var(--mono); font-size: 9px; margin-top: 5px; display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: 600; }
+
+    /* SECTION HEADER */
+    .sh {
+      display: flex; align-items: center; gap: 8px;
+      margin-bottom: 12px;
+    }
+    .sh-title {
+      font-family: var(--mono); font-size: 11px; font-weight: 700;
+      color: var(--dim); text-transform: uppercase; letter-spacing: .08em;
+    }
+    .sh-line { flex: 1; height: 1px; background: var(--border); }
+    .sh-count {
+      font-family: var(--mono); font-size: 10px; color: var(--dim2);
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 2px 8px; border-radius: 4px;
+    }
+
+    /* MAIN GRID */
+    .grid-main {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 16px;
+    }
+    /* Driver section spans full width */
+    .span3 { grid-column: 1 / -1; }
+    .span2 { grid-column: span 2; }
+
+    /* PANEL */
+    .panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--r); overflow: hidden;
+    }
+    .panel-head {
+      display: flex; align-items: center; gap: 8px;
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      background: var(--surf);
+    }
+    .panel-head-title {
+      font-family: var(--mono); font-size: 11px; font-weight: 700;
+      color: var(--text); letter-spacing: -.2px;
+    }
+    .panel-head-sub {
+      font-family: var(--mono); font-size: 9px; color: var(--dim);
+      margin-left: auto;
+    }
+    .panel-body { padding: 12px; }
+
+    /* DRIVER CARDS - horizontal strip */
+    .driver-strip {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+    }
+    .dc {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px;
+      transition: border-color .2s;
+    }
+    .dc.online { border-color: var(--lime-bd); }
+    .dc.busy   { border-color: var(--amber-bd); }
+    .dc-top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .dc-av {
+      width: 30px; height: 30px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; flex-shrink: 0;
+    }
+    .dc-name { font-size: 11px; font-weight: 700; line-height: 1.2; }
+    .dc-veh  { font-family: var(--mono); font-size: 9px; color: var(--dim); }
+    .dc-status {
+      display: inline-flex; align-items: center; gap: 4px;
+      border-radius: 20px; padding: 2px 8px;
+      font-family: var(--mono); font-size: 9px; font-weight: 700;
+      text-transform: uppercase; margin-bottom: 8px;
+    }
+    .ds-av { background: var(--lime-bg); color: var(--lime); border: 1px solid var(--lime-bd); }
+    .ds-bz { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-bd); }
+    .dc-dot { width: 5px; height: 5px; border-radius: 50%; }
+    .dc-coords { display: flex; flex-direction: column; gap: 1px; }
+    .dc-coord-row { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; padding: 1px 0; }
+    .dc-coord-lbl { color: var(--dim2); }
+    .dc-coord-val { font-weight: 600; }
+    .dc-cmd {
+      font-family: var(--mono); font-size: 8px; color: var(--rose);
+      background: var(--rose-bg); border: 1px solid var(--rose-bd);
+      border-radius: 4px; padding: 3px 6px; margin-top: 7px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* LIST CARDS (users, trips, geo) */
+    .list-scroll { max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .lc {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 11px 13px;
+    }
+    .lc-id {
+      font-family: var(--mono); font-size: 11px; font-weight: 700;
+      margin-bottom: 8px; display: flex; align-items: center; gap: 6px;
+    }
+    .lc-rows { display: flex; flex-direction: column; gap: 0; }
+    .lc-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-family: var(--mono); font-size: 10px; padding: 3px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .lc-row:last-child { border-bottom: none; }
+    .lc-k { color: var(--dim2); font-size: 9px; }
+    .lc-v { font-weight: 600; }
+    .lc-cmd {
+      font-family: var(--mono); font-size: 9px; color: var(--rose);
+      background: var(--rose-bg); border: 1px solid var(--rose-bd);
+      border-radius: 4px; padding: 3px 7px; margin-top: 7px;
+    }
+
+    /* TRIP STATUS */
+    .trip-status {
+      display: inline-block; padding: 2px 8px; border-radius: 4px;
+      font-family: var(--mono); font-size: 9px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px;
+    }
+    .ts-accepted    { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-bd); }
+    .ts-in_progress { background: var(--lime-bg);  color: var(--lime);  border: 1px solid var(--lime-bd); }
+    .ts-arrived     { background: var(--cyan-bg);  color: var(--cyan);  border: 1px solid var(--cyan-bd); }
+    .ts-completed   { background: var(--panel); color: var(--dim); border: 1px solid var(--border); }
+
+    /* TRIP LOCATION BLOCK — the special live-updating section */
+    .trip-locs {
+      display: grid; grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px; margin-top: 8px;
+    }
+    .loc-block {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 7px; padding: 8px 10px;
+    }
+    .loc-block-lbl {
+      display: flex; align-items: center; gap: 5px;
+      font-family: var(--mono); font-size: 9px; color: var(--dim);
+      text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px;
+    }
+    .loc-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .loc-val { font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1.7; }
+
+    /* GEO INDEX */
+    .geo-row {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 0; border-bottom: 1px solid var(--border);
+    }
+    .geo-row:last-child { border-bottom: none; }
+    .geo-rank {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--panel); border: 1px solid var(--border);
+      font-family: var(--mono); font-size: 9px; font-weight: 700; color: var(--dim);
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .geo-dist { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--cyan); width: 50px; flex-shrink: 0; }
+    .geo-info { flex: 1; min-width: 0; }
+    .geo-name { font-size: 11px; font-weight: 700; }
+    .geo-coord { font-family: var(--mono); font-size: 9px; color: var(--dim); }
+    .geo-st { padding: 2px 7px; border-radius: 4px; font-family: var(--mono); font-size: 9px; font-weight: 700; text-transform: uppercase; }
+
+    /* EMPTY */
+    .empty {
+      text-align: center; color: var(--dim2); font-family: var(--mono); font-size: 11px;
+      padding: 24px 16px; border: 1px dashed var(--border2); border-radius: 8px;
+    }
+
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">
+    <div class="nav-logo-dot"></div>
+    RIDEFLOW · REDIS
+  </div>
+  <div class="nav-sep"></div>
+  <span class="nav-tag tg-zset">ZSET</span>
+  <span class="nav-tag tg-hash">HASH</span>
+  <span class="nav-tag tg-str">STRING</span>
+  <div class="nav-r">
+    <span id="mode-badge" class="badge badge-demo">DEMO MODE</span>
+    <div class="live-ring"><span></span>LIVE · <span id="ts">—</span></div>
+    <button class="nav-btn" onclick="fetchData()">↻</button>
+    <a class="nav-btn" href="/">← App</a>
+  </div>
+</nav>
+
+<div class="page">
+  <div id="err" class="err"></div>
+
+  <!-- STAT STRIP -->
+  <div class="stat-strip">
+    <div class="stat">
+      <div class="stat-icon" style="background:var(--cyan-bg);border:1px solid var(--cyan-bd)">🚗</div>
+      <div class="stat-body">
+        <div class="stat-val" id="s-drivers" style="color:var(--cyan)">—</div>
+        <div class="stat-lbl">Active Drivers</div>
+        <span class="stat-op tg-zset">ZCARD driver_locations</span>
+      </div>
+    </div>
+    <div class="stat">
+      <div class="stat-icon" style="background:var(--amber-bg);border:1px solid var(--amber-bd)">📍</div>
+      <div class="stat-body">
+        <div class="stat-val" id="s-users" style="color:var(--amber)">—</div>
+        <div class="stat-lbl">Tracked Users</div>
+        <span class="stat-op tg-hash">HGETALL user:*</span>
+      </div>
+    </div>
+    <div class="stat">
+      <div class="stat-icon" style="background:var(--lime-bg);border:1px solid var(--lime-bd)">🚕</div>
+      <div class="stat-body">
+        <div class="stat-val" id="s-trips" style="color:var(--lime)">—</div>
+        <div class="stat-lbl">Active Trips</div>
+        <span class="stat-op tg-str">KEYS trip:*</span>
+      </div>
+    </div>
+    <div class="stat">
+      <div class="stat-icon" style="background:var(--vio-bg);border:1px solid var(--vio-bd)">⚡</div>
+      <div class="stat-body">
+        <div class="stat-val" id="s-surge" style="color:var(--vio)">—</div>
+        <div class="stat-lbl">Surge Multiplier</div>
+        <span class="stat-op tg-str">GET surge:current</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN GRID -->
+  <div class="grid-main">
+
+    <!-- ROW 1: DRIVERS — full width -->
+    <div class="span3">
+      <div class="sh">
+        <span class="sh-title">🚗 Driver Live Positions</span>
+        <div class="sh-line"></div>
+        <span class="nav-tag tg-zset">GEOPOS driver_locations</span>
+        <span class="nav-tag tg-hash">HGETALL driver:{id}</span>
+        <span class="sh-count" id="dcount">5 drivers</span>
+      </div>
+      <div class="driver-strip" id="d-grid">
+        <div class="empty" style="grid-column:1/-1">—</div>
+      </div>
+    </div>
+
+    <!-- ROW 2 col 1: USER LOCATIONS -->
+    <div>
+      <div class="sh">
+        <span class="sh-title">📍 User Location</span>
+        <div class="sh-line"></div>
+        <span class="nav-tag tg-zset">GEOPOS user_locations</span>
+        <span class="nav-tag tg-hash">HGETALL user:{id}</span>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-head-title">user_locations</span>
+          <span class="panel-head-sub">ZSET + HASH</span>
+        </div>
+        <div class="panel-body">
+          <div id="u-list" class="list-scroll">
+            <div class="empty">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ROW 2 col 2+3: ACTIVE TRIPS (wider, more data) -->
+    <div class="span2">
+      <div class="sh">
+        <span class="sh-title">🚕 Active Trips — Live Route Tracking</span>
+        <div class="sh-line"></div>
+        <span class="nav-tag tg-str">GET trip:{id}</span>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-head-title">trip:{id} · Pickup → Driver Position → Drop</span>
+          <span class="panel-head-sub">updates every 2s</span>
+        </div>
+        <div class="panel-body">
+          <div id="t-list" class="list-scroll">
+            <div class="empty">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ROW 3: GEO INDEX full width -->
+    <div class="span3">
+      <div class="sh">
+        <span class="sh-title">🗺️ Nearby Drivers — Geo Index</span>
+        <div class="sh-line"></div>
+        <span class="nav-tag tg-zset">GEORADIUS</span>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-head-title">GEORADIUS driver_locations {lng} {lat} 10 km ASC WITHCOORD WITHDIST</span>
+          <span class="panel-head-sub">sorted by distance</span>
+        </div>
+        <div class="panel-body">
+          <div id="geo-list">
+            <div class="empty">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+
+  </div>
+</div>
+
+<!-- Trip Completed Overlay -->
+<div id="trip-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(8px)">
+  <div style="background:var(--card);border:1px solid var(--border2);border-radius:16px;padding:32px 36px;max-width:400px;width:90%;text-align:center">
+    <div style="font-size:48px;margin-bottom:10px">🏁</div>
+    <div style="font-size:20px;font-weight:800;margin-bottom:4px">Trip Completed</div>
+    <div style="font-family:var(--mono);font-size:11px;color:var(--dim);margin-bottom:20px">Driver reached destination</div>
+    <div id="tc-body" style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px 16px;margin-bottom:20px;text-align:left"></div>
+    <button onclick="document.getElementById('trip-overlay').style.display='none'"
+      style="background:var(--cyan);color:#000;border:none;border-radius:8px;padding:10px 28px;font-size:13px;font-weight:800;cursor:pointer;width:100%;font-family:var(--sans)">
+      Done
+    </button>
+  </div>
+</div>
+
+<script>
+const API = "";
+
+async function fetchData() {
+  try {
+    const r = await fetch(API + "/api/redis-inspector");
+    const d = await r.json();
+    if (!d.success) throw new Error(d.error || "API error");
+    // Show waiting if no driver data yet (works with any server version)
+    const hasData = (d.drivers && d.drivers.length > 0) || (d.users && d.users.length > 0);
+    if (!hasData) { showWaiting(); return; }
+    render(d);
+    document.getElementById("err").style.display = "none";
+    document.getElementById("ts").textContent = new Date().toLocaleTimeString("en-US", {hour12:false});
+    const mb = document.getElementById("mode-badge");
+    mb.textContent = d.mode === "redis" ? "REDIS LIVE" : "DEMO MODE";
+    mb.className = "badge " + (d.mode === "redis" ? "badge-live" : "badge-demo");
+  } catch(e) {
+    document.getElementById("err").style.display = "block";
+    document.getElementById("err").textContent = "Backend unreachable: " + e.message;
+  }
+}
+
+function render(d) {
+  document.getElementById("s-drivers").textContent = d.stats.totalDrivers;
+  document.getElementById("s-users").textContent   = d.stats.totalUsers;
+  document.getElementById("s-trips").textContent   = d.stats.activeTrips;
+  document.getElementById("s-surge").textContent   = parseFloat(d.stats.surge||1).toFixed(1) + "×";
+  renderDrivers(d.drivers||[]);
+  renderUsers(d.users||[]);
+  renderTrips(d.trips||[]);
+  renderGeo(d.drivers||[]);
+  checkCompleted(d.trips||[]);
+}
+
+// ── 1. DRIVERS
+function renderDrivers(drivers) {
+  document.getElementById("dcount").textContent = drivers.length + " drivers";
+  const g = document.getElementById("d-grid");
+  if (!drivers.length) { g.innerHTML = '<div class="empty" style="grid-column:1/-1">No drivers yet — start the app</div>'; return; }
+  g.innerHTML = drivers.map(d => {
+    const busy = d.status === "busy";
+    const lat  = d.lat != null ? parseFloat(d.lat).toFixed(5) : "—";
+    const lng  = d.lng != null ? parseFloat(d.lng).toFixed(5) : "—";
+    return `<div class="dc ${busy?"busy":"online"}">
+      <div class="dc-top">
+        <div class="dc-av" style="background:${d.color}18;border:2px solid ${d.color}44">${busy?"🚗":"🟢"}</div>
+        <div><div class="dc-name">${d.name}</div><div class="dc-veh">${d.vehicle}</div></div>
+      </div>
+      <div class="dc-status ${busy?"ds-bz":"ds-av"}">
+        <div class="dc-dot" style="background:${busy?"var(--amber)":"var(--lime)"}"></div>
+        ${d.status||"available"}
+      </div>
+      <div class="dc-coords">
+        <div class="dc-coord-row"><span class="dc-coord-lbl">LAT</span><span class="dc-coord-val" style="color:var(--cyan)">${lat}</span></div>
+        <div class="dc-coord-row"><span class="dc-coord-lbl">LNG</span><span class="dc-coord-val" style="color:var(--vio)">${lng}</span></div>
+        <div class="dc-coord-row"><span class="dc-coord-lbl">RAT</span><span class="dc-coord-val" style="color:var(--amber)">★ ${d.rating}</span></div>
+        <div class="dc-coord-row"><span class="dc-coord-lbl">PLT</span><span class="dc-coord-val" style="color:var(--dim)">${d.plate}</span></div>
+      </div>
+      <div class="dc-cmd">GEOPOS driver_locations ${d.id}</div>
+    </div>`;
+  }).join("");
+}
+
+// ── 2. USERS
+function renderUsers(users) {
+  const box = document.getElementById("u-list");
+  if (!users.length) { box.innerHTML = '<div class="empty">📍 Click <b>Start Location Tracking</b> in the app</div>'; return; }
+  box.innerHTML = users.map(u => {
+    const lat = u.lat ? parseFloat(u.lat) : null;
+    const lng = u.lng ? parseFloat(u.lng) : null;
+    return `<div class="lc">
+      <div class="lc-id" style="color:var(--cyan)">👤 ${u.key}</div>
+      <div class="lc-rows">
+        <div class="lc-row"><span class="lc-k">LAT</span><span class="lc-v" style="color:var(--cyan)">${lat ? lat.toFixed(6) : "—"}</span></div>
+        <div class="lc-row"><span class="lc-k">LNG</span><span class="lc-v" style="color:var(--vio)">${lng ? lng.toFixed(6) : "—"}</span></div>
+        <div class="lc-row"><span class="lc-k">UPD</span><span class="lc-v" style="color:var(--dim)">${u.lastUpdate||"—"}</span></div>
+        <div class="lc-row"><span class="lc-k">ACC</span><span class="lc-v" style="color:var(--dim2)">${u.accuracy||"—"}m</span></div>
+        ${u.activeTripId ? `<div class="lc-row"><span class="lc-k">TRIP</span><span class="lc-v" style="color:var(--amber)">${u.activeTripId}</span></div>` : ""}
+      </div>
+      <div class="lc-cmd">HGETALL ${u.key}</div>
+    </div>`;
+  }).join("");
+}
+
+// ── 3. TRIPS — with 3-column live location block (Pickup | Driver NOW | Drop)
+function renderTrips(trips) {
+  const box = document.getElementById("t-list");
+  if (!trips.length) { box.innerHTML = '<div class="empty">Request a ride to see live trip data</div>'; return; }
+  const stMap = { accepted:"ts-accepted", in_progress:"ts-in_progress", arrived:"ts-arrived", completed:"ts-completed" };
+  box.innerHTML = trips.map(t => {
+    const pLat = t.pickupLat ? parseFloat(t.pickupLat).toFixed(5) : "—";
+    const pLng = t.pickupLng ? parseFloat(t.pickupLng).toFixed(5) : "—";
+    const dLat = t.dropLat   ? parseFloat(t.dropLat).toFixed(5)   : "—";
+    const dLng = t.dropLng   ? parseFloat(t.dropLng).toFixed(5)   : "—";
+    const nowLat = t.driverLat ? parseFloat(t.driverLat).toFixed(5) : "—";
+    const nowLng = t.driverLng ? parseFloat(t.driverLng).toFixed(5) : "—";
+    return `<div class="lc">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <div class="lc-id" style="color:var(--amber);margin-bottom:0">🚕 ${t.tripId}</div>
+        <span class="trip-status ${stMap[t.status]||"ts-accepted"}">${(t.status||"").replace("_"," ")}</span>
+        <span style="font-family:var(--mono);font-size:10px;color:var(--dim);margin-left:auto">${t.driverId}</span>
+      </div>
+      <div class="lc-rows" style="margin-bottom:8px">
+        <div class="lc-row"><span class="lc-k">FARE</span><span class="lc-v" style="color:var(--amber)">₹${t.fare}</span></div>
+        <div class="lc-row"><span class="lc-k">DIST</span><span class="lc-v" style="color:var(--dim)">${t.distance} km</span></div>
+        <div class="lc-row"><span class="lc-k">USER</span><span class="lc-v" style="color:var(--cyan)">${t.userId}</span></div>
+      </div>
+      <div class="trip-locs">
+        <div class="loc-block">
+          <div class="loc-block-lbl"><div class="loc-dot" style="background:var(--lime)"></div>PICKUP</div>
+          <div class="loc-val" style="color:var(--cyan)">${pLat}</div>
+          <div class="loc-val" style="color:var(--vio)">${pLng}</div>
+        </div>
+        <div class="loc-block" style="border-color:${t.status==='in_progress'||t.status==='arrived'?'var(--cyan-bd)':'var(--border)'}">
+          <div class="loc-block-lbl"><div class="loc-dot" style="background:var(--cyan);${t.status==='in_progress'?'box-shadow:0 0 6px var(--cyan)':''}"></div>DRIVER NOW</div>
+          <div class="loc-val" style="color:var(--cyan)">${nowLat}</div>
+          <div class="loc-val" style="color:var(--vio)">${nowLng}</div>
+        </div>
+        <div class="loc-block">
+          <div class="loc-block-lbl"><div class="loc-dot" style="background:var(--rose)"></div>DROP</div>
+          <div class="loc-val" style="color:var(--cyan)">${dLat}</div>
+          <div class="loc-val" style="color:var(--vio)">${dLng}</div>
+        </div>
+      </div>
+      <div class="lc-cmd" style="margin-top:8px">GET trip:${t.tripId} → pickupLocation · driverLat/Lng · dropLocation</div>
+    </div>`;
+  }).join("");
+}
+
+// ── 4. GEO INDEX
+function renderGeo(drivers) {
+  const box = document.getElementById("geo-list");
+  if (!drivers.length) { box.innerHTML = '<div class="empty">No drivers in geo index yet</div>'; return; }
+  const BASE_LAT = 12.9716, BASE_LNG = 77.5946;
+  const withDist = drivers.map(d => {
+    let dist = 9999;
+    if (d.lat != null && d.lng != null) {
+      const dLat = (parseFloat(d.lat) - BASE_LAT) * 111;
+      const dLng = (parseFloat(d.lng) - BASE_LNG) * 95;
+      dist = Math.sqrt(dLat*dLat + dLng*dLng);
+    }
+    return {...d, dist};
+  }).sort((a,b) => a.dist - b.dist);
+
+  box.innerHTML = withDist.map((d, i) => {
+    const busy = d.status === "busy";
+    const distStr = d.dist < 9999 ? d.dist.toFixed(2) + " km" : "—";
+    return `<div class="geo-row">
+      <div class="geo-rank">${i+1}</div>
+      <div class="geo-dist">${distStr}</div>
+      <div class="geo-info">
+        <div class="geo-name">${d.name}</div>
+        <div class="geo-coord">${d.lat!=null ? parseFloat(d.lat).toFixed(4)+", "+parseFloat(d.lng).toFixed(4) : "—"}</div>
+      </div>
+      <span class="geo-st ${busy?"ds-bz":"ds-av"}">${d.status||"available"}</span>
+    </div>`;
+  }).join("");
+}
+
+
+// ── WAITING STATE
+function showWaiting() {
+  const msg = '<div class="empty">⏳ Click <strong>📍 Start Location Tracking</strong> in the app</div>';
+  const msg2 = '<div class="empty" style="grid-column:1/-1">⏳ Click <strong>📍 Start Location Tracking</strong> in the app</div>';
+  document.getElementById("d-grid").innerHTML         = msg2;
+  document.getElementById("u-list").innerHTML         = msg;
+  document.getElementById("t-list").innerHTML         = msg;
+  document.getElementById("geo-list").innerHTML       = msg;
+  ["s-drivers","s-users","s-trips","s-surge"].forEach(id => document.getElementById(id).textContent = "—");
+}
+
+// ── TRIP COMPLETION
+let _seen = {};
+function checkCompleted(trips) {
+  const live = new Set(trips.map(t => t.tripId));
+  for (const [id, t] of Object.entries(_seen)) {
+    if (!live.has(id)) { showCompleted(t); delete _seen[id]; }
+  }
+  trips.forEach(t => {
+    if (["in_progress","arrived","accepted"].includes(t.status)) _seen[t.tripId] = t;
+  });
+}
+function showCompleted(t) {
+  document.getElementById("tc-body").innerHTML = [
+    ["Trip", t.tripId], ["Driver", t.driverId], ["Fare", "₹"+t.fare], ["Distance", t.distance+" km"]
+  ].map(([k,v]) =>
+    `<div class="lc-row" style="padding:5px 0">
+      <span class="lc-k">${k}</span>
+      <span class="lc-v" style="color:var(--text)">${v}</span>
+    </div>`
+  ).join("");
+  document.getElementById("trip-overlay").style.display = "flex";
+}
+
+fetchData();
+setInterval(fetchData, 2000);
+</script>
+</body>
+</html>

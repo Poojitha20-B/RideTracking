@@ -1,0 +1,2654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideFlow — NoSQL Live Tracking Demo</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg:#0A0C10; --surface:#111318; --panel:#161A22; --border:#252A35;
+      --accent:#FF6B35; --accent2:#4ECDC4; --accent3:#FFE66D;
+      --text:#E8EAF0; --muted:#6B7280; --redis:#DC382D; --mongo:#4FAF3E;
+      --green:#4ade80; --red:#f87171; --blue:#60a5fa; --purple:#a78bfa;
+      --font-head:'Syne',sans-serif; --font-mono:'DM Mono',monospace;
+    }
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    body{background:var(--bg);color:var(--text);font-family:var(--font-head);height:100vh;overflow:hidden;display:grid;grid-template-rows:minmax(48px,auto) 1fr;grid-template-columns:clamp(280px,28vw,400px) 1fr}
+
+    /* HEADER */
+    header{grid-column:1/-1;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:1000;flex-shrink:0;flex-wrap:wrap;gap:6px;min-height:48px}
+    .logo{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:800;letter-spacing:-.5px}
+    .logo-icon{width:28px;height:28px;background:var(--accent);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:14px}
+    .logo span{color:var(--accent)}
+    .db-badges{display:flex;gap:8px}
+    .badge{font-family:var(--font-mono);font-size:10px;padding:3px 8px;border-radius:4px;display:flex;align-items:center;gap:5px;font-weight:500}
+    .badge.redis{background:rgba(220,56,45,.15);color:var(--redis);border:1px solid rgba(220,56,45,.3)}
+    .badge.mongo{background:rgba(79,175,62,.15);color:var(--mongo);border:1px solid rgba(79,175,62,.3)}
+    .badge-dot{width:6px;height:6px;border-radius:50%}
+    .badge.redis .badge-dot{background:var(--redis);animation:blink 2s infinite}
+    .badge.mongo .badge-dot{background:var(--mongo)}
+    .header-right{display:flex;align-items:center;gap:12px}
+    .sos-btn{background:var(--red);color:white;border:none;border-radius:6px;padding:5px 12px;font-family:var(--font-head);font-size:11px;font-weight:800;cursor:pointer;letter-spacing:.05em;transition:all .2s}
+    .sos-btn:hover{background:#ef4444;transform:scale(1.05)}
+    @keyframes blink{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+
+    /* SIDEBAR */
+    aside{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;min-height:0}
+    .sidebar-scroll{flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+
+    /* TABS */
+    .tabs{display:flex;gap:4px;background:var(--bg);border-radius:8px;padding:3px;margin-bottom:2px}
+    .tab-btn{flex:1;padding:6px 2px;border:none;border-radius:6px;font-family:var(--font-head);font-size:clamp(8px,0.7rem,11px);font-weight:700;cursor:pointer;background:transparent;color:var(--muted);transition:all .2s;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .tab-btn.active{background:var(--panel);color:var(--text)}
+    .tab-pane{display:none;flex-direction:column;gap:10px}
+    .tab-pane.active{display:flex}
+
+    /* CARDS */
+    .card{background:var(--panel);border:1px solid var(--border);border-radius:10px}
+    .card-header{padding:9px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-radius:10px 10px 0 0}
+    .card-body{padding:12px 14px}
+
+    /* STATUS */
+    .status-row{display:flex;align-items:center;gap:8px;padding:3px 0}
+    .status-row .label{color:var(--muted);flex:1;font-family:var(--font-mono);font-size:11px}
+    .status-row .value{font-weight:600;font-size:12px}
+    .status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+    .dot-green{background:#4ade80;box-shadow:0 0 8px #4ade8088;animation:blink 2s infinite}
+    .dot-yellow{background:var(--accent3)} .dot-grey{background:var(--muted)} .dot-red{background:var(--redis)}
+
+    /* COORD */
+    .coord-box{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-family:var(--font-mono);font-size:11px;line-height:1.8;margin-bottom:10px}
+    .coord-label{color:var(--muted);font-size:10px} .coord-val{color:var(--accent2)}
+
+    /* LOCATION INPUTS */
+    .trip-input-wrap{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+    .location-input-row{display:flex;align-items:center;gap:8px}
+    .loc-dot-pickup{width:10px;height:10px;border-radius:50%;background:var(--accent);flex-shrink:0;box-shadow:0 0 6px rgba(255,107,53,.5)}
+    .loc-dot-drop{width:10px;height:10px;border-radius:3px;background:var(--accent2);flex-shrink:0}
+    .loc-line{width:1px;height:14px;background:var(--border);margin-left:4px}
+    .location-input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:8px 10px;font-family:var(--font-mono);font-size:11px;color:var(--text);outline:none;transition:border-color .2s}
+    .location-input:focus{border-color:var(--accent)}
+    .location-input::placeholder{color:var(--muted)}
+    .location-input:read-only{color:var(--accent2);cursor:default}
+    .autocomplete-wrap{position:relative;flex:1}
+    .autocomplete-list{position:absolute;top:calc(100% + 4px);left:0;right:0;background:var(--panel);border:1px solid var(--border);border-radius:8px;z-index:500;max-height:160px;overflow-y:auto;display:none;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+    .autocomplete-list.open{display:block}
+    .autocomplete-item{padding:8px 12px;font-size:11px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:2px}
+    .autocomplete-item:last-child{border-bottom:none}
+    .autocomplete-item:hover{background:var(--bg)}
+    .autocomplete-item .place-name{font-weight:600;color:var(--text)}
+    .autocomplete-item .place-addr{font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+
+    /* RIDE TYPE SELECTOR */
+    .ride-types{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+    .ride-type-btn{background:var(--bg);border:1.5px solid var(--border);border-radius:8px;padding:8px 4px;cursor:pointer;text-align:center;transition:all .2s;display:flex;flex-direction:column;align-items:center;gap:3px}
+    .ride-type-btn:hover{border-color:var(--accent)}
+    .ride-type-btn.selected{border-color:var(--accent);background:rgba(255,107,53,.1)}
+    .ride-type-emoji{font-size:20px}
+    .ride-type-name{font-size:10px;font-weight:700;color:var(--text)}
+    .ride-type-price{font-size:9px;color:var(--accent);font-family:var(--font-mono)}
+    .ride-type-time{font-size:9px;color:var(--muted);font-family:var(--font-mono)}
+
+    /* SURGE */
+    .surge-banner{background:rgba(255,230,109,.1);border:1px solid rgba(255,230,109,.3);border-radius:7px;padding:6px 10px;display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:11px}
+    .surge-icon{font-size:14px}
+    .surge-text{flex:1;font-weight:600;color:var(--accent3)}
+    .surge-mult{font-family:var(--font-mono);font-size:13px;font-weight:800;color:var(--accent3)}
+
+    /* PROMO */
+    .promo-row{display:flex;gap:6px;margin-bottom:10px}
+    .promo-input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:7px 10px;font-family:var(--font-mono);font-size:11px;color:var(--text);outline:none}
+    .promo-input:focus{border-color:var(--accent2)}
+    .promo-input::placeholder{color:var(--muted)}
+    .promo-apply-btn{background:var(--accent2);color:#0a0c10;border:none;border-radius:7px;padding:7px 12px;font-family:var(--font-head);font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+    .promo-tag{display:inline-flex;align-items:center;gap:5px;background:rgba(78,205,196,.15);border:1px solid rgba(78,205,196,.3);border-radius:5px;padding:3px 8px;font-family:var(--font-mono);font-size:10px;color:var(--accent2);margin-bottom:8px}
+    .promo-remove{background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px;padding:0 2px}
+
+    /* FARE BOX */
+    .fare-box{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;display:none}
+    .fare-box.visible{display:block}
+    .fare-title{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}
+    .fare-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0;font-size:11px}
+    .fare-row .fare-label{color:var(--muted);font-family:var(--font-mono)}
+    .fare-row .fare-val{font-weight:600}
+    .fare-row .fare-val.discount{color:var(--green)}
+    .fare-divider{border:none;border-top:1px solid var(--border);margin:6px 0}
+    .fare-total-row{display:flex;justify-content:space-between;align-items:center}
+    .fare-total-label{font-size:13px;font-weight:700}
+    .fare-total-val{font-size:20px;font-weight:800;color:var(--accent)}
+
+    /* SCHEDULE */
+    .schedule-row{display:flex;gap:6px;margin-bottom:8px;align-items:center}
+    .schedule-toggle{background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:6px 10px;font-family:var(--font-mono);font-size:10px;color:var(--muted);cursor:pointer;display:flex;align-items:center;gap:5px;transition:all .2s;white-space:nowrap}
+    .schedule-toggle.active{border-color:var(--accent3);color:var(--accent3)}
+    .schedule-input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:6px 10px;font-family:var(--font-mono);font-size:10px;color:var(--text);outline:none;display:none}
+    .schedule-input.show{display:block}
+
+    /* SAFETY */
+    .safety-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+    .safety-item{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;cursor:pointer;text-align:center;transition:all .2s}
+    .safety-item:hover{border-color:var(--accent2)}
+    .safety-icon{font-size:20px;margin-bottom:4px}
+    .safety-label{font-size:10px;font-weight:700;color:var(--text)}
+    .safety-sub{font-size:9px;color:var(--muted);margin-top:2px;font-family:var(--font-mono)}
+
+    /* TRIP HISTORY */
+    .history-item{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:7px}
+    .history-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+    .history-date{font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+    .history-fare{font-weight:700;font-size:13px;color:var(--accent)}
+    .history-route{font-size:11px;color:var(--text);margin-bottom:4px}
+    .history-meta{display:flex;gap:10px;font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+    .history-badge{display:inline-block;padding:2px 7px;border-radius:20px;font-size:9px;font-weight:700}
+    .badge-completed{background:rgba(74,222,128,.15);color:#4ade80}
+    .badge-cancelled{background:rgba(248,113,113,.15);color:#f87171}
+
+    /* RATING STARS */
+    .rating-wrap{text-align:center;padding:8px 0}
+    .rating-title{font-size:13px;font-weight:700;margin-bottom:10px}
+    .stars{display:flex;justify-content:center;gap:6px;margin-bottom:12px}
+    .star{font-size:28px;cursor:pointer;opacity:.3;transition:all .15s;transform:scale(1)}
+    .star.lit{opacity:1}
+    .star:hover{transform:scale(1.2)}
+    .rating-comment{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:8px;font-family:var(--font-mono);font-size:11px;color:var(--text);outline:none;resize:none;height:60px}
+    .rating-comment::placeholder{color:var(--muted)}
+    .quick-tags{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+    .quick-tag{background:var(--bg);border:1px solid var(--border);border-radius:20px;padding:4px 10px;font-size:10px;cursor:pointer;transition:all .15s}
+    .quick-tag.sel{background:rgba(255,107,53,.15);border-color:var(--accent);color:var(--accent)}
+
+    /* BUTTONS */
+    .btn-group{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+    .btn{width:100%;padding:10px 16px;border:none;border-radius:8px;font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer;transition:all .2s;display:flex;align-items:center;justify-content:center;gap:8px}
+    .btn-primary{background:var(--accent);color:white;box-shadow:0 4px 20px rgba(255,107,53,.3)}
+    .btn-primary:hover:not(:disabled){background:#ff7f50;transform:translateY(-1px)}
+    .btn-secondary{background:var(--bg);color:var(--text);border:1px solid var(--border)}
+    .btn-secondary:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+    .btn-success{background:linear-gradient(135deg,#4ade80,#22c55e);color:#052e16}
+    .btn-success:hover:not(:disabled){transform:translateY(-1px)}
+    .btn-danger{background:linear-gradient(135deg,#f87171,#ef4444);color:white}
+    .btn-teal{background:linear-gradient(135deg,var(--accent2),#38b2ac);color:#0a0c10}
+    .btn-teal:hover:not(:disabled){transform:translateY(-1px)}
+    .btn-purple{background:linear-gradient(135deg,#a78bfa,#7c3aed);color:white}
+    .btn:disabled{opacity:.4;cursor:not-allowed;transform:none!important}
+
+    /* DRIVER CARD */
+    .driver-card{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;display:none;margin-bottom:8px}
+    .driver-card.visible{display:block}
+    .driver-header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+    .driver-avatar{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+    .driver-info h4{font-size:13px;font-weight:700}
+    .driver-info p{font-size:11px;color:var(--muted);font-family:var(--font-mono)}
+    .driver-meta{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+    .meta-item{background:var(--surface);border-radius:5px;padding:5px 8px}
+    .meta-item .meta-label{font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+    .meta-item .meta-value{font-size:12px;font-weight:700;margin-top:1px}
+    .driver-actions{display:flex;gap:6px;margin-top:8px}
+    .driver-action-btn{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px;font-size:11px;cursor:pointer;text-align:center;transition:all .2s;font-family:var(--font-head);font-weight:600}
+    .driver-action-btn:hover{border-color:var(--accent2);color:var(--accent2)}
+
+    /* LOG */
+    .log-box{background:var(--bg);border:1px solid var(--border);border-radius:6px;height:110px;overflow-y:auto;padding:8px;font-family:var(--font-mono);font-size:10px;line-height:1.7;scrollbar-width:thin}
+    .log-entry{display:flex;gap:6px}
+    .log-time{color:var(--muted);flex-shrink:0}
+    .log-redis{color:var(--redis)} .log-mongo{color:var(--mongo)} .log-ok{color:#4ade80} .log-info{color:var(--accent2)} .log-warn{color:var(--accent3)}
+
+    /* ARCH */
+    .arch-flow{display:flex;align-items:center;gap:4px;font-family:var(--font-mono);font-size:9px;flex-wrap:wrap}
+    .arch-node{padding:3px 7px;border-radius:4px;font-weight:500;white-space:nowrap}
+    .arch-arrow{color:var(--muted)}
+
+    /* MAP */
+    #map-container{position:relative;background:var(--bg);overflow:hidden;display:flex;flex-direction:column}
+    #map{width:100%;flex:1;min-height:0;position:relative;transition:flex .4s ease}
+    .leaflet-tile{filter:brightness(.85) saturate(.7) hue-rotate(180deg) invert(.9)}
+    .leaflet-container{background:#0A0C10}
+    #map-drop-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(78,205,196,.92);color:#0a0c10;padding:8px 16px;border-radius:20px;font-size:12px;font-weight:700;z-index:1000;pointer-events:none;display:none;white-space:nowrap;font-family:var(--font-head)}
+
+    .map-overlay{position:absolute;z-index:1000;background:rgba(17,19,24,.92);border:1px solid var(--border);border-radius:8px;backdrop-filter:blur(8px);padding:10px 14px}
+    .map-stats{top:12px;right:12px;display:flex;flex-direction:column;gap:6px;min-width:180px}
+    .stat-row{display:flex;justify-content:space-between;align-items:center;font-size:11px}
+    .stat-label{color:var(--muted);font-family:var(--font-mono)}
+    .stat-value{font-weight:700}
+    .stat-value.accent{color:var(--accent)} .stat-value.accent2{color:var(--accent2)}
+
+    .trip-banner{bottom:20px;left:50%;transform:translateX(-50%);display:none;min-width:300px;text-align:center}
+    .trip-banner.visible{display:block}
+    .trip-status-text{font-size:14px;font-weight:700}
+    .trip-status-sub{font-size:11px;color:var(--muted);margin-top:3px;font-family:var(--font-mono)}
+
+    /* ARRIVAL POPUP — slides up from bottom of map */
+    #arrival-popup{position:absolute;bottom:-260px;left:50%;transform:translateX(-50%);z-index:2000;width:340px;background:var(--panel);border:1px solid var(--border);border-radius:18px 18px 0 0;box-shadow:0 -8px 40px rgba(0,0,0,.6);padding:20px 22px 24px;transition:bottom .45s cubic-bezier(.34,1.56,.64,1);pointer-events:none}
+    #arrival-popup.show{bottom:0;pointer-events:auto}
+    .arrival-pulse{width:64px;height:64px;border-radius:50%;background:rgba(74,222,128,.15);display:flex;align-items:center;justify-content:center;font-size:28px;margin:0 auto 12px;animation:arrivePulse 1.2s ease-in-out infinite}
+    @keyframes arrivePulse{0%,100%{box-shadow:0 0 0 0 rgba(74,222,128,.4)}50%{box-shadow:0 0 0 16px rgba(74,222,128,0)}}
+    .arrival-title{font-size:20px;font-weight:800;text-align:center;margin-bottom:4px}
+    .arrival-sub{font-size:12px;color:var(--muted);text-align:center;font-family:var(--font-mono);margin-bottom:14px}
+    .arrival-driver-row{display:flex;align-items:center;gap:12px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+    .arrival-avatar{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+    .arrival-driver-name{font-size:14px;font-weight:700}
+    .arrival-driver-meta{font-size:11px;color:var(--muted);font-family:var(--font-mono);margin-top:2px}
+    .arrival-plate{display:inline-block;background:rgba(255,230,109,.15);border:1px solid rgba(255,230,109,.3);border-radius:5px;padding:2px 8px;font-family:var(--font-mono);font-size:11px;color:var(--accent3);font-weight:700;margin-top:4px}
+    .arrival-btn{width:100%;padding:13px;background:linear-gradient(135deg,#4ade80,#22c55e);color:#052e16;border:none;border-radius:10px;font-family:var(--font-head);font-size:14px;font-weight:800;cursor:pointer;transition:all .2s}
+    .arrival-btn:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(74,222,128,.3)}
+
+    /* DESTINATION REACHED POPUP — scales in from centre */
+    #destination-popup{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(.6);z-index:2000;width:320px;background:var(--panel);border:1px solid var(--border);border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.8);padding:28px 24px;opacity:0;pointer-events:none;transition:transform .4s cubic-bezier(.34,1.56,.64,1),opacity .3s ease;text-align:center}
+    #destination-popup.show{transform:translate(-50%,-50%) scale(1);opacity:1;pointer-events:auto}
+    .dest-confetti{font-size:48px;margin-bottom:10px;display:block;animation:destBounce .6s ease infinite alternate}
+    @keyframes destBounce{from{transform:translateY(0) scale(1)}to{transform:translateY(-8px) scale(1.05)}}
+    .dest-title{font-size:22px;font-weight:800;margin-bottom:4px}
+    .dest-sub{font-size:12px;color:var(--muted);font-family:var(--font-mono);margin-bottom:18px}
+    .dest-stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:18px}
+    .dest-stat{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 6px}
+    .dest-stat-val{font-size:16px;font-weight:800}
+    .dest-stat-lbl{font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-family:var(--font-mono);margin-top:2px}
+    .dest-actions{display:flex;gap:8px}
+    .dest-pay-btn{flex:1;padding:12px;background:linear-gradient(135deg,var(--accent2),#38b2ac);color:#0a0c10;border:none;border-radius:9px;font-family:var(--font-head);font-size:13px;font-weight:800;cursor:pointer;transition:all .2s}
+    .dest-pay-btn:hover{transform:translateY(-1px)}
+    .dest-rate-btn{flex:1;padding:12px;background:linear-gradient(135deg,var(--accent3),#f59e0b);color:#0a0c10;border:none;border-radius:9px;font-family:var(--font-head);font-size:13px;font-weight:800;cursor:pointer;transition:all .2s}
+    .dest-rate-btn:hover{transform:translateY(-1px)}
+
+    /* MAP TOAST — slides down from top of map */
+    #map-toast{position:absolute;top:14px;left:50%;transform:translateX(-50%) translateY(-90px);z-index:1500;background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:10px 20px;display:flex;align-items:center;gap:10px;box-shadow:0 4px 20px rgba(0,0,0,.5);transition:transform .35s cubic-bezier(.34,1.56,.64,1);pointer-events:none;white-space:nowrap}
+    #map-toast.show{transform:translateX(-50%) translateY(0)}
+    .mt-icon{font-size:18px}
+    .mt-body{display:flex;flex-direction:column}
+    .mt-text{font-size:12px;font-weight:700;color:var(--text)}
+    .mt-sub{font-size:10px;color:var(--muted);font-family:var(--font-mono)}
+
+    /* ROUTE PHASE BADGE */
+    #route-phase-badge{position:absolute;bottom:16px;right:12px;z-index:1000;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-size:11px;font-weight:700;display:none;align-items:center;gap:6px;box-shadow:0 2px 12px rgba(0,0,0,.4)}
+    #route-phase-badge.show{display:flex}
+    .phase-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+
+    /* ── TRIP TOP BAR — always visible during active trip */
+    #trip-top-bar{position:absolute;top:0;left:0;right:0;z-index:1200;background:linear-gradient(135deg,rgba(17,19,24,.97),rgba(22,26,34,.97));border-bottom:1px solid var(--border);backdrop-filter:blur(10px);padding:10px 16px;display:none;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 4px 20px rgba(0,0,0,.4)}
+    #trip-top-bar.show{display:flex}
+    .ttb-left{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+    .ttb-car{width:36px;height:36px;background:rgba(255,107,53,.15);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;animation:ttbPulse 2s ease infinite}
+    @keyframes ttbPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,107,53,.3)}50%{box-shadow:0 0 0 8px rgba(255,107,53,0)}}
+    .ttb-info{min-width:0}
+    .ttb-status{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ttb-sub{font-size:10px;color:var(--muted);font-family:var(--font-mono);margin-top:1px;white-space:nowrap}
+    .ttb-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+    .ttb-eta-box{background:rgba(255,107,53,.1);border:1px solid rgba(255,107,53,.25);border-radius:7px;padding:5px 10px;text-align:center}
+    .ttb-eta-val{font-size:16px;font-weight:800;color:var(--accent);line-height:1}
+    .ttb-eta-lbl{font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;margin-top:1px}
+    .ttb-dist-box{background:rgba(78,205,196,.1);border:1px solid rgba(78,205,196,.25);border-radius:7px;padding:5px 10px;text-align:center}
+    .ttb-dist-val{font-size:16px;font-weight:800;color:var(--accent2);line-height:1}
+    .ttb-dist-lbl{font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;margin-top:1px}
+
+    /* ── BOTTOM FARE STRIP — shows during trip */
+    #fare-strip{position:absolute;bottom:0;left:0;right:0;z-index:1200;background:linear-gradient(135deg,rgba(17,19,24,.97),rgba(22,26,34,.97));border-top:1px solid var(--border);backdrop-filter:blur(10px);padding:10px 16px;display:none;align-items:center;justify-content:space-between;gap:12px}
+    #fare-strip.show{display:flex}
+    .fs-item{text-align:center}
+    .fs-val{font-size:15px;font-weight:800}
+    .fs-lbl{font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;margin-top:1px}
+    .fs-divider{width:1px;height:30px;background:var(--border)}
+    .fs-action-btns{display:flex;gap:6px}
+    .fs-btn{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-family:var(--font-head);font-size:11px;font-weight:700;cursor:pointer;color:var(--text);transition:all .2s;display:flex;align-items:center;gap:5px}
+    .fs-btn:hover{border-color:var(--accent2);color:var(--accent2)}
+    .fs-btn-call{border-color:rgba(74,222,128,.3);color:var(--green)}
+    .fs-btn-call:hover{background:rgba(74,222,128,.1)}
+    .fs-btn-msg{border-color:rgba(96,165,250,.3);color:var(--blue)}
+    .fs-btn-msg:hover{background:rgba(96,165,250,.1)}
+    .fs-btn-share{border-color:rgba(167,139,250,.3);color:var(--purple)}
+    .fs-btn-share:hover{background:rgba(167,139,250,.1)}
+
+    /* ── CALL MODAL */
+    .call-modal-inner{text-align:center}
+    .call-avatar-big{width:80px;height:80px;border-radius:50%;background:rgba(74,222,128,.15);display:flex;align-items:center;justify-content:center;font-size:36px;margin:0 auto 12px;border:2px solid rgba(74,222,128,.3)}
+    .call-name{font-size:20px;font-weight:800;margin-bottom:4px}
+    .call-number{font-family:var(--font-mono);font-size:12px;color:var(--muted);margin-bottom:6px}
+    .call-status{font-family:var(--font-mono);font-size:11px;color:var(--green);margin-bottom:20px}
+    .call-timer{font-size:28px;font-weight:800;font-family:var(--font-mono);color:var(--accent2);margin-bottom:20px;letter-spacing:.1em}
+    .call-waves{display:flex;align-items:center;justify-content:center;gap:4px;margin-bottom:24px;height:32px}
+    .call-wave{width:4px;border-radius:2px;background:var(--green);animation:waveAnim 1s ease-in-out infinite}
+    .call-wave:nth-child(1){animation-delay:0s}
+    .call-wave:nth-child(2){animation-delay:.15s}
+    .call-wave:nth-child(3){animation-delay:.3s}
+    .call-wave:nth-child(4){animation-delay:.45s}
+    .call-wave:nth-child(5){animation-delay:.3s}
+    .call-wave:nth-child(6){animation-delay:.15s}
+    .call-wave:nth-child(7){animation-delay:0s}
+    @keyframes waveAnim{0%,100%{height:8px;opacity:.4}50%{height:28px;opacity:1}}
+    .call-end-btn{width:64px;height:64px;border-radius:50%;background:var(--red);border:none;font-size:24px;cursor:pointer;transition:all .2s;margin:0 auto;display:block}
+    .call-end-btn:hover{background:#ef4444;transform:scale(1.05)}
+
+    /* ── MESSAGE MODAL */
+    .chat-header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--bg);border-radius:8px;margin-bottom:12px}
+    .chat-messages{height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;padding:4px 0}
+    .chat-msg{max-width:80%;padding:8px 12px;border-radius:12px;font-size:12px;line-height:1.5}
+    .chat-msg.driver{background:var(--panel);border:1px solid var(--border);align-self:flex-start;border-radius:4px 12px 12px 12px}
+    .chat-msg.user{background:rgba(255,107,53,.2);border:1px solid rgba(255,107,53,.3);align-self:flex-end;border-radius:12px 4px 12px 12px;text-align:right}
+    .chat-msg-time{font-size:9px;color:var(--muted);font-family:var(--font-mono);margin-top:2px}
+    .quick-replies{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
+    .qr-btn{background:var(--bg);border:1px solid var(--border);border-radius:20px;padding:5px 12px;font-size:11px;cursor:pointer;transition:all .15s;font-family:var(--font-head);font-weight:600}
+    .qr-btn:hover{border-color:var(--accent);color:var(--accent)}
+    .chat-input-row{display:flex;gap:6px}
+    .chat-input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-family:var(--font-mono);font-size:11px;color:var(--text);outline:none}
+    .chat-input:focus{border-color:var(--accent)}
+    .chat-send-btn{background:var(--accent);border:none;border-radius:8px;padding:8px 14px;font-family:var(--font-head);font-size:12px;font-weight:700;color:white;cursor:pointer;transition:all .2s}
+
+    /* ── SHARE TRIP MODAL */
+    .share-preview{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px}
+    .share-preview-title{font-size:12px;font-weight:700;margin-bottom:8px;color:var(--accent2)}
+    .share-detail{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:5px;font-family:var(--font-mono);color:var(--muted)}
+    .share-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+    .share-app-btn{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;text-align:center;cursor:pointer;transition:all .2s}
+    .share-app-btn:hover{border-color:var(--accent2)}
+    .share-app-icon{font-size:22px;margin-bottom:4px}
+    .share-app-name{font-size:10px;font-weight:700}
+    .share-link-box{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-family:var(--font-mono);font-size:10px;color:var(--accent2);margin-bottom:10px;word-break:break-all}
+    .share-copy-btn{width:100%;padding:10px;background:linear-gradient(135deg,var(--accent2),#38b2ac);color:#0a0c10;border:none;border-radius:8px;font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer}
+
+    .user-marker-icon,.driver-marker-icon{border:none;background:transparent}
+    @keyframes markerPulse{0%{box-shadow:0 0 0 0 rgba(255,107,53,.6)}70%{box-shadow:0 0 0 12px rgba(255,107,53,0)}100%{box-shadow:0 0 0 0 rgba(255,107,53,0)}}
+
+    ::-webkit-scrollbar{width:4px} ::-webkit-scrollbar-track{background:transparent} ::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+
+    /* LOADING */
+    #loading-overlay{position:fixed;inset:0;background:var(--bg);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;transition:opacity .5s;pointer-events:none}
+    #loading-overlay.visible{pointer-events:auto} #loading-overlay.hidden{opacity:0;pointer-events:none}
+    .loading-logo{font-size:32px;font-weight:800;letter-spacing:-1px} .loading-logo span{color:var(--accent)}
+    .loading-bar{width:200px;height:2px;background:var(--border);border-radius:1px;overflow:hidden}
+    .loading-progress{height:100%;background:var(--accent);border-radius:1px;animation:loadFill 1.5s ease-out forwards}
+    @keyframes loadFill{from{width:0}to{width:100%}}
+    .loading-text{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+
+    /* ══ MODALS ══ */
+    .modal-backdrop{position:fixed;inset:0;z-index:8000;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;backdrop-filter:blur(4px)}
+    .modal-backdrop.open{display:flex}
+    .modal-box{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:24px 28px;width:360px;position:relative;box-shadow:0 24px 60px rgba(0,0,0,.8);max-height:90vh;overflow-y:auto}
+    .modal-close{position:absolute;top:14px;right:16px;background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;line-height:1}
+    .modal-close:hover{color:var(--text)}
+    .modal-title{font-size:18px;font-weight:800;margin-bottom:4px;text-align:center}
+    .modal-sub{font-size:12px;color:var(--muted);font-family:var(--font-mono);margin-bottom:18px;text-align:center}
+
+    /* Payment modal */
+    .modal-fare-summary{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin-bottom:16px;text-align:left}
+    .modal-fare-row{display:flex;justify-content:space-between;font-size:12px;padding:3px 0}
+    .modal-fare-row .mfl{color:var(--muted);font-family:var(--font-mono)}
+    .modal-fare-row .mfv{font-weight:600}
+    .modal-fare-row .mfv.disc{color:var(--green)}
+    .modal-fare-total{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);margin-top:8px;padding-top:8px}
+    .modal-fare-total .mfl{font-size:13px;font-weight:700}
+    .modal-fare-total .mfv{font-size:22px;font-weight:800;color:var(--accent)}
+    .qr-wrap{background:white;border-radius:12px;padding:14px;display:inline-block;margin:0 auto 12px;display:flex;justify-content:center}
+    .upi-id{font-family:var(--font-mono);font-size:12px;color:var(--accent2);font-weight:600;margin-bottom:14px;text-align:center;letter-spacing:.04em}
+    .pay-methods{display:flex;gap:6px;margin-bottom:14px;justify-content:center}
+    .pay-method{background:var(--bg);border:1.5px solid var(--border);border-radius:8px;padding:7px 14px;font-size:11px;font-weight:700;cursor:pointer;transition:all .2s;font-family:var(--font-head)}
+    .pay-method.sel{border-color:var(--accent2);color:var(--accent2)}
+    .pay-status{display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;color:var(--muted);font-family:var(--font-mono);margin-bottom:14px}
+    .pay-status-dot{width:8px;height:8px;border-radius:50%;background:var(--accent3);animation:blink 1s infinite}
+    .pay-status-dot.paid{background:#4ade80;animation:none}
+    #btn-confirm-pay{width:100%;padding:12px;background:linear-gradient(135deg,#4ade80,#22c55e);color:#052e16;border:none;border-radius:9px;font-family:var(--font-head);font-size:14px;font-weight:800;cursor:pointer;transition:all .2s}
+    #btn-confirm-pay:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(74,222,128,.3)}
+    .scan-line{position:relative;overflow:hidden}
+    .scan-line::after{content:'';position:absolute;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,var(--accent2),transparent);animation:scanAnim 2s linear infinite}
+    @keyframes scanAnim{0%{top:0}100%{top:100%}}
+
+    /* SOS modal */
+    .sos-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+    .sos-contact{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;cursor:pointer;transition:all .2s;text-align:center}
+    .sos-contact:hover{border-color:var(--red)}
+    .sos-contact .sc-name{font-size:12px;font-weight:700}
+    .sos-contact .sc-num{font-family:var(--font-mono);font-size:10px;color:var(--muted);margin-top:2px}
+    .sos-share-btn{width:100%;padding:11px;background:linear-gradient(135deg,#f87171,#ef4444);color:white;border:none;border-radius:9px;font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer;margin-bottom:8px;transition:all .2s}
+    .sos-share-btn:hover{transform:translateY(-1px)}
+    .live-location-box{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.25);border-radius:8px;padding:10px 12px;font-size:11px;color:var(--red);font-family:var(--font-mono);margin-bottom:14px}
+
+    /* Rating modal */
+    .rate-driver-header{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px;background:var(--bg);border-radius:8px}
+
+    /* Schedule modal */
+    .schedule-options{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+    .schedule-opt{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:11px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:all .2s;font-size:12px;font-weight:600}
+    .schedule-opt:hover,.schedule-opt.sel{border-color:var(--accent3);color:var(--accent3)}
+    .schedule-opt-icon{font-size:18px}
+    .datetime-input{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:9px 12px;font-family:var(--font-mono);font-size:12px;color:var(--text);outline:none;margin-bottom:12px}
+    .datetime-input:focus{border-color:var(--accent3)}
+    #btn-schedule-confirm{width:100%;padding:11px;background:linear-gradient(135deg,var(--accent3),#f59e0b);color:#0a0c10;border:none;border-radius:9px;font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer}
+
+    /* ── ROUTE DISTANCE LABEL (floats above the map route line) ── */
+    #route-dist-label{position:absolute;left:50%;transform:translateX(-50%);z-index:1200;background:rgba(17,19,24,.92);border:1px solid var(--accent);border-radius:20px;padding:5px 14px;font-family:var(--font-mono);font-size:12px;font-weight:700;color:var(--accent);pointer-events:none;display:none;white-space:nowrap;backdrop-filter:blur(6px);box-shadow:0 2px 12px rgba(255,107,53,.3)}
+    #route-dist-label.show{display:block}
+
+    /* ── LIVE TRIP BOTTOM STRIP (below map, above arrival popup) ── */
+    #live-trip-strip{position:relative;z-index:1100;background:linear-gradient(0deg,rgba(10,12,16,.98) 0%,rgba(10,12,16,.9) 100%);border-top:2px solid var(--accent);padding:12px 16px 14px;display:none;flex-shrink:0}
+    #live-trip-strip.show{display:block}
+    .lts-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap}
+    .lts-status{display:flex;align-items:center;gap:8px}
+    .lts-pulse{width:9px;height:9px;border-radius:50%;background:var(--accent);animation:blink 1.2s infinite}
+    .lts-pulse.green{background:#4ade80}
+    .lts-pulse.teal{background:var(--accent2)}
+    .lts-status-text{font-size:13px;font-weight:700}
+    .lts-actions{display:flex;gap:8px}
+    .lts-action-btn{display:flex;align-items:center;gap:5px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-family:var(--font-head);font-size:11px;font-weight:700;color:var(--text);cursor:pointer;transition:all .2s;white-space:nowrap}
+    .lts-action-btn:hover{border-color:var(--accent2);color:var(--accent2);transform:translateY(-1px)}
+    .lts-action-btn.call:hover{border-color:var(--green);color:var(--green)}
+    .lts-action-btn.share:hover{border-color:var(--purple);color:var(--purple)}
+    .lts-meta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+    .lts-meta-item{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+    .lts-meta-label{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono)}
+    .lts-meta-val{font-size:14px;font-weight:800;margin-top:1px}
+    .lts-meta-sub{font-size:9px;color:var(--muted);font-family:var(--font-mono);margin-top:1px}
+    /* ETA countdown bar inside strip */
+    .lts-eta-bar-wrap{margin-top:10px}
+    .lts-eta-bar-bg{height:4px;background:var(--border);border-radius:2px;overflow:hidden}
+    .lts-eta-bar-fill{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:2px;transition:width .8s linear}
+    .lts-eta-labels{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:9px;color:var(--muted);margin-top:3px}
+
+    /* ── CALL MODAL ── */
+    #call-modal-overlay{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.8);display:none;align-items:flex-end;justify-content:center;backdrop-filter:blur(8px)}
+    #call-modal-overlay.open{display:flex}
+    #call-modal-box{background:var(--surface);border:1px solid var(--border);border-radius:24px 24px 0 0;width:100%;max-width:420px;padding:28px 28px 40px;text-align:center;animation:slideUp .35s cubic-bezier(.34,1.2,.64,1)}
+    @keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
+    .call-avatar-ring{width:80px;height:80px;border-radius:50%;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;font-size:36px;animation:callPulse 1.2s ease-in-out infinite}
+    @keyframes callPulse{0%,100%{box-shadow:0 0 0 0 rgba(74,222,128,.5)}50%{box-shadow:0 0 0 18px rgba(74,222,128,0)}}
+    .call-name{font-size:22px;font-weight:800;margin-bottom:4px}
+    .call-status{font-size:13px;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px}
+    .call-vehicle{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:4px 12px;font-size:11px;font-family:var(--font-mono);margin-bottom:24px}
+    .call-timer{font-size:32px;font-weight:800;font-family:var(--font-mono);color:var(--green);letter-spacing:2px;margin-bottom:24px;min-height:42px}
+    .call-end-btn{width:64px;height:64px;border-radius:50%;background:var(--red);border:none;font-size:24px;cursor:pointer;margin:0 auto;display:flex;align-items:center;justify-content:center;transition:all .2s;box-shadow:0 4px 20px rgba(248,113,113,.4)}
+    .call-end-btn:hover{transform:scale(1.1);background:#ef4444}
+
+    /* ── MESSAGE MODAL ── */
+    #msg-modal-overlay{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.75);display:none;align-items:flex-end;justify-content:center;backdrop-filter:blur(6px)}
+    #msg-modal-overlay.open{display:flex}
+    #msg-modal-box{background:var(--surface);border:1px solid var(--border);border-radius:24px 24px 0 0;width:100%;max-width:420px;padding:20px 20px 32px;animation:slideUp .35s cubic-bezier(.34,1.2,.64,1)}
+    .msg-header{display:flex;align-items:center;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:14px}
+    .msg-avatar{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+    .msg-chat-area{height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0;margin-bottom:12px;scrollbar-width:thin}
+    .msg-bubble{max-width:75%;padding:8px 12px;border-radius:14px;font-size:12px;line-height:1.5}
+    .msg-bubble.sent{background:var(--accent);color:white;align-self:flex-end;border-bottom-right-radius:4px}
+    .msg-bubble.recv{background:var(--panel);border:1px solid var(--border);color:var(--text);align-self:flex-start;border-bottom-left-radius:4px}
+    .msg-bubble .msg-time{font-size:9px;opacity:.6;margin-top:3px;text-align:right;font-family:var(--font-mono)}
+    .msg-input-row{display:flex;gap:8px}
+    .msg-input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:20px;padding:10px 16px;font-family:var(--font-head);font-size:12px;color:var(--text);outline:none}
+    .msg-input:focus{border-color:var(--accent2)}
+    .msg-send-btn{width:40px;height:40px;border-radius:50%;background:var(--accent2);border:none;color:#0a0c10;font-size:16px;cursor:pointer;flex-shrink:0;transition:all .2s}
+    .msg-send-btn:hover{transform:scale(1.1)}
+    .msg-quick-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+    .msg-quick{background:var(--bg);border:1px solid var(--border);border-radius:20px;padding:5px 10px;font-size:10px;cursor:pointer;transition:all .15s;font-family:var(--font-head)}
+    .msg-quick:hover{border-color:var(--accent2);color:var(--accent2)}
+
+    /* ── SHARE MODAL ── */
+    #share-modal-overlay{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
+    #share-modal-overlay.open{display:flex}
+    #share-modal-box{background:var(--panel);border:1px solid var(--border);border-radius:20px;width:340px;padding:24px;animation:popIn .3s cubic-bezier(.34,1.56,.64,1)}
+    @keyframes popIn{from{transform:scale(.7);opacity:0}to{transform:scale(1);opacity:1}}
+    .share-link-box{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-family:var(--font-mono);font-size:11px;color:var(--accent2);margin:12px 0;word-break:break-all;position:relative}
+    .share-copy-btn{position:absolute;top:6px;right:8px;background:var(--accent2);color:#0a0c10;border:none;border-radius:5px;padding:3px 8px;font-size:10px;font-weight:700;cursor:pointer;font-family:var(--font-head)}
+    .share-methods{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+    .share-method-btn{background:var(--bg);border:1.5px solid var(--border);border-radius:10px;padding:12px 8px;cursor:pointer;text-align:center;transition:all .2s;font-family:var(--font-head)}
+    .share-method-btn:hover{transform:translateY(-2px)}
+    .share-method-icon{font-size:22px;margin-bottom:4px}
+    .share-method-name{font-size:10px;font-weight:700}
+    .share-copied{display:none;text-align:center;color:var(--green);font-size:12px;font-weight:700;font-family:var(--font-mono);margin-top:6px}
+    .share-copied.show{display:block}
+  </style>
+</head>
+<body>
+
+<!-- LOADING -->
+<div id="loading-overlay" class="visible">
+  <div class="loading-logo">Ride<span>Flow</span></div>
+  <div class="loading-bar"><div class="loading-progress"></div></div>
+  <div class="loading-text">Initializing NoSQL systems...</div>
+</div>
+
+<!-- ══════════ PAYMENT MODAL ══════════ -->
+<div id="payment-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal('payment-modal')">✕</button>
+    <div class="modal-title">💳 Pay for Ride</div>
+    <div class="modal-sub" id="pay-trip-id">trip_xxxxxxxx</div>
+    <div class="modal-fare-summary">
+      <div class="modal-fare-row"><span class="mfl">Base fare</span><span class="mfv" id="pay-base">₹30</span></div>
+      <div class="modal-fare-row"><span class="mfl">Distance charge</span><span class="mfv" id="pay-dist-charge">₹0</span></div>
+      <div class="modal-fare-row"><span class="mfl">Distance</span><span class="mfv" id="pay-distance">0 km</span></div>
+      <div class="modal-fare-row"><span class="mfl">Duration</span><span class="mfv" id="pay-duration">0 min</span></div>
+      <div class="modal-fare-row"><span class="mfl">GST (5%)</span><span class="mfv" id="pay-gst">₹0</span></div>
+      <div class="modal-fare-row" id="pay-promo-row" style="display:none"><span class="mfl">Promo discount</span><span class="mfv disc" id="pay-promo-val">-₹0</span></div>
+      <div class="modal-fare-row" id="pay-surge-row" style="display:none"><span class="mfl">Surge pricing</span><span class="mfv" id="pay-surge-val" style="color:var(--accent3)">+₹0</span></div>
+      <div class="modal-fare-total"><span class="mfl">Total</span><span class="mfv" id="pay-total">₹0</span></div>
+    </div>
+    <div class="pay-methods">
+      <button class="pay-method sel" onclick="selectPayMethod(this,'upi')">📱 UPI</button>
+      <button class="pay-method" onclick="selectPayMethod(this,'card')">💳 Card</button>
+      <button class="pay-method" onclick="selectPayMethod(this,'cash')">💵 Cash</button>
+    </div>
+    <div id="pay-upi-section">
+      <div class="qr-wrap scan-line"><canvas id="qr-canvas" width="160" height="160"></canvas></div>
+      <div class="upi-id" id="pay-upi">rideflow@upi</div>
+    </div>
+    <div id="pay-card-section" style="display:none;margin-bottom:14px">
+      <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;font-family:var(--font-mono);font-size:11px;color:var(--muted);text-align:center">
+        Card ending in •••• 4242<br><span style="color:var(--accent2)">Tap Confirm to charge</span>
+      </div>
+    </div>
+    <div id="pay-cash-section" style="display:none;margin-bottom:14px">
+      <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:11px;color:var(--muted);text-align:center">
+        💵 Pay cash to driver<br><span style="color:var(--accent3);font-weight:700">Exact change appreciated</span>
+      </div>
+    </div>
+    <div class="pay-status"><div class="pay-status-dot" id="pay-dot"></div><span id="pay-status-text">Waiting for payment…</span></div>
+    <button id="btn-confirm-pay" onclick="confirmPayment()">✅ Confirm Payment</button>
+  </div>
+</div>
+
+<!-- ══════════ SOS MODAL ══════════ -->
+<div id="sos-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal('sos-modal')">✕</button>
+    <div class="modal-title" style="color:var(--red)">🆘 Emergency</div>
+    <div class="modal-sub">Your location is being shared</div>
+    <div class="live-location-box">📍 Live location: <span id="sos-coords">--</span><br>🚗 Trip: <span id="sos-trip">No active trip</span></div>
+    <div class="sos-grid">
+      <div class="sos-contact" onclick="callContact('Police')"><div style="font-size:24px">👮</div><div class="sc-name">Police</div><div class="sc-num">100</div></div>
+      <div class="sos-contact" onclick="callContact('Ambulance')"><div style="font-size:24px">🚑</div><div class="sc-name">Ambulance</div><div class="sc-num">108</div></div>
+      <div class="sos-contact" onclick="callContact('Women Helpline')"><div style="font-size:24px">👩</div><div class="sc-name">Women Helpline</div><div class="sc-num">1091</div></div>
+      <div class="sos-contact" onclick="callContact('Emergency')"><div style="font-size:24px">📞</div><div class="sc-name">Emergency</div><div class="sc-num">112</div></div>
+    </div>
+    <button class="sos-share-btn" onclick="shareLocation()">📤 Share Live Location with Contacts</button>
+    <button style="width:100%;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:9px;color:var(--text);font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer" onclick="closeModal('sos-modal')">Close</button>
+  </div>
+</div>
+
+<!-- ══════════ RATING MODAL ══════════ -->
+<div id="rating-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal('rating-modal')">✕</button>
+    <div class="modal-title">⭐ Rate Your Ride</div>
+    <div class="rate-driver-header">
+      <div style="width:44px;height:44px;border-radius:50%;background:rgba(255,107,53,.2);display:flex;align-items:center;justify-content:center;font-size:20px" id="rate-avatar">🧑</div>
+      <div><div style="font-size:14px;font-weight:700" id="rate-driver-name">Driver</div><div style="font-size:11px;color:var(--muted);font-family:var(--font-mono)" id="rate-vehicle">–</div></div>
+    </div>
+    <div class="rating-wrap">
+      <div class="rating-title" id="rating-title-text">How was your ride?</div>
+      <div class="stars" id="stars-container">
+        <span class="star" onclick="setRating(1)">★</span>
+        <span class="star" onclick="setRating(2)">★</span>
+        <span class="star" onclick="setRating(3)">★</span>
+        <span class="star" onclick="setRating(4)">★</span>
+        <span class="star" onclick="setRating(5)">★</span>
+      </div>
+      <div class="quick-tags" id="quick-tags">
+        <span class="quick-tag" onclick="toggleTag(this)">Great music 🎵</span>
+        <span class="quick-tag" onclick="toggleTag(this)">Clean car 🧹</span>
+        <span class="quick-tag" onclick="toggleTag(this)">Safe driving 🛡️</span>
+        <span class="quick-tag" onclick="toggleTag(this)">Friendly 😊</span>
+        <span class="quick-tag" onclick="toggleTag(this)">On time ⏱️</span>
+        <span class="quick-tag" onclick="toggleTag(this)">Pro navigation 🗺️</span>
+      </div>
+      <textarea class="rating-comment" id="rating-comment" placeholder="Add a comment (optional)…"></textarea>
+    </div>
+    <button onclick="submitRating()" style="width:100%;padding:11px;background:linear-gradient(135deg,var(--accent3),#f59e0b);color:#0a0c10;border:none;border-radius:9px;font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer;margin-top:8px">Submit Rating</button>
+  </div>
+</div>
+
+<!-- ══════════ SCHEDULE MODAL ══════════ -->
+<div id="schedule-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal('schedule-modal')">✕</button>
+    <div class="modal-title">🕐 Schedule Ride</div>
+    <div class="modal-sub">Book your ride in advance</div>
+    <div class="schedule-options">
+      <div class="schedule-opt sel" id="sched-now" onclick="selectSched('now')"><span class="schedule-opt-icon">⚡</span><div><div>Ride Now</div><div style="font-size:10px;color:var(--muted);font-weight:400;font-family:var(--font-mono)">Available immediately</div></div></div>
+      <div class="schedule-opt" id="sched-15" onclick="selectSched('15')"><span class="schedule-opt-icon">🕐</span><div><div>In 15 minutes</div><div style="font-size:10px;color:var(--muted);font-weight:400;font-family:var(--font-mono)">Quick schedule</div></div></div>
+      <div class="schedule-opt" id="sched-30" onclick="selectSched('30')"><span class="schedule-opt-icon">🕑</span><div><div>In 30 minutes</div><div style="font-size:10px;color:var(--muted);font-weight:400;font-family:var(--font-mono)">Plan ahead</div></div></div>
+      <div class="schedule-opt" id="sched-custom" onclick="selectSched('custom')"><span class="schedule-opt-icon">📅</span><div><div>Custom time</div><div style="font-size:10px;color:var(--muted);font-weight:400;font-family:var(--font-mono)">Pick date & time</div></div></div>
+    </div>
+    <input type="datetime-local" class="datetime-input" id="custom-datetime" style="display:none"/>
+    <button id="btn-schedule-confirm" onclick="confirmSchedule()">✅ Confirm Schedule</button>
+  </div>
+</div>
+
+<!-- ══════════ HEADER ══════════ -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">🚖</div>
+    Ride<span>Flow</span>
+    <span style="color:var(--muted);font-weight:400;font-size:12px;margin-left:4px">NoSQL Demo</span>
+  </div>
+  <div class="db-badges">
+    <div class="badge redis"><div class="badge-dot"></div>Redis · GEOADD</div>
+    <div class="badge mongo"><div class="badge-dot"></div>MongoDB · Documents</div>
+  </div>
+  <div class="header-right">
+    <button class="sos-btn" onclick="openModal('sos-modal');updateSOSInfo()">🆘 SOS</button>
+    <div style="font-family:var(--font-mono);font-size:10px;color:var(--muted)"><span id="header-time">--:--:--</span></div>
+  </div>
+</header>
+
+<!-- ══════════ SIDEBAR ══════════ -->
+<aside>
+  <div class="sidebar-scroll">
+
+    <!-- TABS -->
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('book')">🚖 Book</button>
+      <button class="tab-btn" onclick="switchTab('driver')">👤 Driver</button>
+      <button class="tab-btn" onclick="switchTab('safety')">🛡️ Safety</button>
+      <button class="tab-btn" onclick="switchTab('history')">📋 History</button>
+      <button class="tab-btn" onclick="switchTab('system')">⚙️ System</button>
+    </div>
+
+    <!-- ══ TAB: BOOK ══ -->
+    <div class="tab-pane active" id="tab-book">
+
+      <!-- System Status mini -->
+      <div class="card">
+        <div class="card-body" style="padding:10px 14px">
+          <div class="status-row"><div class="status-dot dot-grey" id="redis-dot"></div><span class="label">Redis</span><span class="value" id="redis-status">Connecting…</span><span style="font-size:9px;color:var(--muted);margin-left:4px" id="mode-badge">DEMO</span></div>
+          <div class="status-row"><div class="status-dot dot-grey" id="geo-dot"></div><span class="label">Geolocation</span><span class="value" id="geo-status">Waiting…</span></div>
+          <div class="status-row"><div class="status-dot dot-grey" id="drivers-dot"></div><span class="label">Drivers nearby</span><span class="value" id="drivers-count">0</span></div>
+        </div>
+      </div>
+
+      <!-- Your Location -->
+      <div class="card">
+        <div class="card-header">Your Location</div>
+        <div class="card-body">
+          <div class="coord-box">
+            <div><span class="coord-label">LAT </span><span class="coord-val" id="user-lat">--</span></div>
+            <div><span class="coord-label">LNG </span><span class="coord-val" id="user-lng">--</span></div>
+            <div><span class="coord-label">OP </span><span class="coord-val">GEOADD → Redis</span></div>
+          </div>
+          <button class="btn btn-primary" id="btn-locate" onclick="startTracking()">📍 Start Location Tracking</button>
+        </div>
+      </div>
+
+      <!-- Trip Planner (shown after location found) -->
+      <div class="card" id="trip-planner" style="display:none">
+        <div class="card-header">Plan Your Ride <span style="font-size:9px;color:var(--accent2)">CLICK MAP OR SEARCH</span></div>
+        <div class="card-body">
+
+          <!-- Pickup + Destination -->
+          <div class="trip-input-wrap">
+            <div class="location-input-row">
+              <div class="loc-dot-pickup"></div>
+              <input class="location-input" id="input-pickup" type="text" readonly placeholder="Pickup location" />
+            </div>
+            <div style="padding-left:4px"><div class="loc-line"></div></div>
+            <div class="location-input-row">
+              <div class="loc-dot-drop"></div>
+              <div class="autocomplete-wrap">
+                <input class="location-input" id="input-destination" type="text" placeholder="Where to? Search or click map…" oninput="onDestInput(this.value)" onfocus="onDestFocus()" autocomplete="off"/>
+                <div class="autocomplete-list" id="autocomplete-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Surge banner (shown when applicable) -->
+          <div class="surge-banner" id="surge-banner" style="display:none">
+            <span class="surge-icon">⚡</span>
+            <span class="surge-text">High demand — surge pricing active</span>
+            <span class="surge-mult" id="surge-mult">1.5×</span>
+          </div>
+
+          <!-- Ride type selector -->
+          <div id="ride-type-section" style="display:none">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:8px">Choose Ride Type</div>
+            <div class="ride-types">
+              <div class="ride-type-btn selected" id="rt-mini" onclick="selectRideType('mini',this)">
+                <span class="ride-type-emoji">🚗</span>
+                <span class="ride-type-name">Mini</span>
+                <span class="ride-type-price" id="rt-mini-price">₹–</span>
+                <span class="ride-type-time">2 min</span>
+              </div>
+              <div class="ride-type-btn" id="rt-sedan" onclick="selectRideType('sedan',this)">
+                <span class="ride-type-emoji">🚙</span>
+                <span class="ride-type-name">Sedan</span>
+                <span class="ride-type-price" id="rt-sedan-price">₹–</span>
+                <span class="ride-type-time">4 min</span>
+              </div>
+              <div class="ride-type-btn" id="rt-suv" onclick="selectRideType('suv',this)">
+                <span class="ride-type-emoji">🚐</span>
+                <span class="ride-type-name">SUV</span>
+                <span class="ride-type-price" id="rt-suv-price">₹–</span>
+                <span class="ride-type-time">6 min</span>
+              </div>
+              <div class="ride-type-btn" id="rt-auto" onclick="selectRideType('auto',this)">
+                <span class="ride-type-emoji">🛺</span>
+                <span class="ride-type-name">Auto</span>
+                <span class="ride-type-price" id="rt-auto-price">₹–</span>
+                <span class="ride-type-time">3 min</span>
+              </div>
+              <div class="ride-type-btn" id="rt-bike" onclick="selectRideType('bike',this)">
+                <span class="ride-type-emoji">🏍️</span>
+                <span class="ride-type-name">Bike</span>
+                <span class="ride-type-price" id="rt-bike-price">₹–</span>
+                <span class="ride-type-time">1 min</span>
+              </div>
+              <div class="ride-type-btn" id="rt-xl" onclick="selectRideType('xl',this)">
+                <span class="ride-type-emoji">🚌</span>
+                <span class="ride-type-name">XL</span>
+                <span class="ride-type-price" id="rt-xl-price">₹–</span>
+                <span class="ride-type-time">8 min</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Promo code -->
+          <div id="promo-section" style="display:none">
+            <div id="promo-tag-wrap"></div>
+            <div class="promo-row" id="promo-input-row">
+              <input class="promo-input" id="promo-input" type="text" placeholder="Enter promo code…" />
+              <button class="promo-apply-btn" onclick="applyPromo()">Apply</button>
+            </div>
+          </div>
+
+          <!-- Fare breakdown -->
+          <div class="fare-box" id="fare-box">
+            <div class="fare-title">Fare Estimate</div>
+            <div class="fare-row"><span class="fare-label">Base fare</span><span class="fare-val">₹30</span></div>
+            <div class="fare-row"><span class="fare-label">Distance charge</span><span class="fare-val" id="fare-dist-charge">–</span></div>
+            <div class="fare-row"><span class="fare-label">Distance</span><span class="fare-val" id="fare-km">–</span></div>
+            <div class="fare-row"><span class="fare-label">ETA</span><span class="fare-val" id="fare-eta">–</span></div>
+            <div class="fare-row"><span class="fare-label">GST (5%)</span><span class="fare-val" id="fare-gst">–</span></div>
+            <div class="fare-row" id="fare-surge-row" style="display:none"><span class="fare-label">Surge</span><span class="fare-val" style="color:var(--accent3)" id="fare-surge-val">–</span></div>
+            <div class="fare-row" id="fare-promo-row" style="display:none"><span class="fare-label">Promo</span><span class="fare-val discount" id="fare-promo-val">–</span></div>
+            <hr class="fare-divider">
+            <div class="fare-total-row"><span class="fare-total-label">Total Fare</span><span class="fare-total-val" id="fare-total">–</span></div>
+          </div>
+
+          <!-- Schedule toggle -->
+          <div class="schedule-row" id="schedule-row" style="display:none">
+            <button class="schedule-toggle" id="schedule-toggle-btn" onclick="openModal('schedule-modal')">📅 <span id="schedule-label">Schedule</span></button>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--muted)" id="schedule-display">Ride now</div>
+          </div>
+
+          <!-- Action buttons -->
+          <div class="btn-group" style="margin-top:8px">
+            <button class="btn btn-secondary" id="btn-find" onclick="findNearestDriver()" disabled>🔍 Find Nearest Driver</button>
+            <button class="btn btn-primary"   id="btn-request" onclick="requestRide()" disabled>🚖 Request Ride</button>
+            <button class="btn btn-success"   id="btn-complete" onclick="completeTrip()" style="display:none">✅ Complete Trip</button>
+            <button class="btn btn-teal"      id="btn-pay" onclick="openPayment()" style="display:none">💳 Pay Fare</button>
+            <button class="btn btn-purple"    id="btn-rate" onclick="openRating()" style="display:none">⭐ Rate Driver</button>
+            <button class="btn btn-danger"    id="btn-cancel" onclick="cancelRide()" style="display:none">✖ Cancel Ride</button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /tab-book -->
+
+    <!-- ══ TAB: DRIVER ══ -->
+    <div class="tab-pane" id="tab-driver">
+      <div class="card">
+        <div class="card-header">Assigned Driver</div>
+        <div class="card-body">
+          <div class="driver-card visible" id="driver-card-detail" style="display:block">
+            <div id="no-driver-yet" style="text-align:center;color:var(--muted);font-size:12px;padding:16px 0">
+              Find a driver first to see details
+            </div>
+            <div id="driver-detail-content" style="display:none">
+              <div class="driver-header">
+                <div class="driver-avatar" id="driver-avatar" style="background:rgba(255,107,53,0.2)">🧑</div>
+                <div class="driver-info">
+                  <h4 id="driver-name">–</h4>
+                  <p id="driver-vehicle">–</p>
+                </div>
+              </div>
+              <div class="driver-meta">
+                <div class="meta-item"><div class="meta-label">ETA</div><div class="meta-value" id="driver-eta" style="color:var(--accent)">–</div></div>
+                <div class="meta-item"><div class="meta-label">Distance</div><div class="meta-value" id="driver-dist" style="color:var(--accent2)">–</div></div>
+                <div class="meta-item"><div class="meta-label">Rating</div><div class="meta-value" id="driver-rating" style="color:var(--accent3)">–</div></div>
+                <div class="meta-item"><div class="meta-label">Plate</div><div class="meta-value" id="driver-plate" style="font-size:10px">–</div></div>
+                <div class="meta-item"><div class="meta-label">Trips</div><div class="meta-value" id="driver-trips" style="color:var(--green)">–</div></div>
+                <div class="meta-item"><div class="meta-label">Since</div><div class="meta-value" id="driver-since" style="font-size:10px">–</div></div>
+              </div>
+              <div class="driver-actions" style="margin-top:10px">
+                <button class="driver-action-btn" onclick="openCallModal()">📞 Call</button>
+                <button class="driver-action-btn" onclick="openMsgModal()">💬 Message</button>
+                <button class="driver-action-btn" onclick="openShareModal()">📤 Share</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live trip progress -->
+      <div class="card" id="trip-progress-card" style="display:none">
+        <div class="card-header">Live Trip Progress</div>
+        <div class="card-body">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <div style="width:10px;height:10px;border-radius:50%;background:var(--accent);flex-shrink:0"></div>
+              <div style="font-size:11px"><span style="color:var(--muted);font-family:var(--font-mono)">PICKUP</span><br><span id="trip-pickup-addr">–</span></div>
+            </div>
+            <div style="width:1px;height:20px;background:var(--border);margin-left:4px"></div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <div style="width:10px;height:10px;border-radius:3px;background:var(--accent2);flex-shrink:0"></div>
+              <div style="font-size:11px"><span style="color:var(--muted);font-family:var(--font-mono)">DROP</span><br><span id="trip-drop-addr">–</span></div>
+            </div>
+          </div>
+          <div style="margin-top:12px;background:var(--bg);border:1px solid var(--border);border-radius:7px;overflow:hidden;height:6px">
+            <div id="trip-progress-bar" style="height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:10%;transition:width 1s ease;border-radius:7px"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-top:4px;font-family:var(--font-mono);font-size:10px;color:var(--muted)">
+            <span id="trip-status-label">Driver approaching</span>
+            <span id="trip-eta-label">–</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ TAB: SAFETY ══ -->
+    <div class="tab-pane" id="tab-safety">
+      <div class="card">
+        <div class="card-header">Safety Features</div>
+        <div class="card-body">
+          <div class="safety-grid">
+            <div class="safety-item" onclick="openModal('sos-modal');updateSOSInfo()">
+              <div class="safety-icon">🆘</div>
+              <div class="safety-label">SOS</div>
+              <div class="safety-sub">Emergency help</div>
+            </div>
+            <div class="safety-item" onclick="openShareModal()">
+              <div class="safety-icon">📤</div>
+              <div class="safety-label">Share Trip</div>
+              <div class="safety-sub">Send to contacts</div>
+            </div>
+            <div class="safety-item" onclick="toggleAnonymous()">
+              <div class="safety-icon" id="anon-icon">🎭</div>
+              <div class="safety-label">Anonymous</div>
+              <div class="safety-sub" id="anon-sub">Hide your name</div>
+            </div>
+            <div class="safety-item" onclick="checkTripCode()">
+              <div class="safety-icon">🔐</div>
+              <div class="safety-label">Trip Code</div>
+              <div class="safety-sub">Verify driver</div>
+            </div>
+            <div class="safety-item" onclick="reportIssue()">
+              <div class="safety-icon">🚩</div>
+              <div class="safety-label">Report Issue</div>
+              <div class="safety-sub">Flag problem</div>
+            </div>
+            <div class="safety-item" onclick="openCallModal()">
+              <div class="safety-icon">📞</div>
+              <div class="safety-label">Call Driver</div>
+              <div class="safety-sub">Masked number</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">Trip Shield Active</div>
+        <div class="card-body">
+          <div style="font-size:11px;color:var(--muted);line-height:1.8;font-family:var(--font-mono)">
+            <div>✅ Route monitoring ON</div>
+            <div>✅ Driver verified · KYC done</div>
+            <div>✅ 24/7 support active</div>
+            <div>✅ Insurance covered up to ₹10L</div>
+            <div>✅ Real-time GPS tracking</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ TAB: HISTORY ══ -->
+    <div class="tab-pane" id="tab-history">
+      <div class="card">
+        <div class="card-header">Trip History <span style="font-size:9px;color:var(--mongo)">MongoDB</span></div>
+        <div class="card-body" style="padding:10px">
+          <div id="history-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ TAB: SYSTEM ══ -->
+    <div class="tab-pane" id="tab-system">
+      <div class="card">
+        <div class="card-header">System Status</div>
+        <div class="card-body">
+          <div class="status-row"><div class="status-dot dot-grey" id="redis-dot2"></div><span class="label">Redis</span><span class="value" id="redis-status2">Connecting…</span></div>
+          <div class="status-row"><div class="status-dot dot-grey" id="mongo-dot"></div><span class="label">MongoDB</span><span class="value" id="mongo-status">Connecting…</span></div>
+          <div class="status-row"><div class="status-dot dot-grey" id="geo-dot2"></div><span class="label">Geolocation</span><span class="value" id="geo-status2">Waiting…</span></div>
+          <div class="status-row"><div class="status-dot dot-grey" id="drivers-dot2"></div><span class="label">Active Drivers</span><span class="value" id="drivers-count2">0</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">Data Flow</div>
+        <div class="card-body">
+          <div class="arch-flow">
+            <div class="arch-node" style="background:rgba(78,205,196,.15);color:var(--accent2)">Frontend</div>
+            <div class="arch-arrow">→</div>
+            <div class="arch-node" style="background:rgba(255,107,53,.15);color:var(--accent)">Express</div>
+            <div class="arch-arrow">→</div>
+            <div class="arch-node" style="background:rgba(220,56,45,.15);color:var(--redis)">Redis</div>
+            <div class="arch-arrow">→</div>
+            <div class="arch-node" style="background:rgba(79,175,62,.15);color:var(--mongo)">MongoDB</div>
+          </div>
+          <div style="margin-top:8px;font-size:10px;color:var(--muted);font-family:var(--font-mono);line-height:1.8">
+            <div>📍 Location → <span style="color:var(--redis)">GEOADD driver_locations</span></div>
+            <div>🔍 Find drivers → <span style="color:var(--redis)">GEORADIUS 10km ASC</span></div>
+            <div>🚖 Active trip → <span style="color:var(--redis)">SET trip:{id} EX 3600</span></div>
+            <div>⚡ Surge price → <span style="color:var(--redis)">SET surge:current</span></div>
+            <div>🏆 Leaderboard → <span style="color:var(--redis)">ZADD leaderboard:drivers</span></div>
+            <div>📍 GPS trail → <span style="color:var(--redis)">LPUSH breadcrumb:{id}</span></div>
+            <div>✅ History → <span style="color:var(--mongo)">MongoDB insertOne</span></div>
+            <div>⭐ Ratings → <span style="color:var(--mongo)">MongoDB ratings</span></div>
+          </div>
+        </div>
+      </div>
+      <!-- Redis Key Store -->
+      <div class="card">
+        <div class="card-header">Redis Key Store <span style="font-size:9px;color:var(--redis)">Live</span></div>
+        <div class="card-body" style="padding:8px">
+          <div style="font-family:var(--font-mono);font-size:10px;line-height:1.9;color:var(--muted)">
+            <div><span style="color:var(--redis)">ZSET</span> driver_locations · <span style="color:var(--accent2)">5 members</span></div>
+            <div><span style="color:var(--redis)">ZSET</span> user_locations · geohash index</div>
+            <div><span style="color:var(--redis)">HASH</span> driver:{id} · name/vehicle/status/trips</div>
+            <div><span style="color:var(--redis)">STRING</span> trip:{id} · JSON, TTL 1h</div>
+            <div><span style="color:var(--redis)">STRING</span> surge:current · <span id="sys-surge-val" style="color:var(--accent3)">1.0×</span></div>
+            <div><span style="color:var(--redis)">ZSET</span> leaderboard:drivers · sorted by trips</div>
+            <div><span style="color:var(--redis)">LIST</span> breadcrumb:{id} · last 20 GPS pts</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Leaderboard -->
+      <div class="card">
+        <div class="card-header">🏆 Driver Leaderboard <span style="font-size:9px;color:var(--redis)">ZRANGE</span></div>
+        <div class="card-body" style="padding:8px">
+          <div id="leaderboard-list" style="font-size:11px;line-height:1.9">
+            <div style="color:var(--muted);font-family:var(--font-mono);font-size:10px">Loading…</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">System Log <button onclick="clearLog()" style="font-size:9px;background:none;border:none;color:var(--muted);cursor:pointer;font-family:var(--font-mono)">Clear</button></div>
+        <div class="card-body" style="padding:8px"><div class="log-box" id="log-box"></div></div>
+      </div>
+    </div>
+
+  </div>
+</aside>
+
+<!-- ══════════ CALL MODAL ══════════ -->
+<div id="call-modal" class="modal-backdrop">
+  <div class="modal-box" style="max-width:300px">
+    <button class="modal-close" onclick="endCall()">✕</button>
+    <div class="call-modal-inner">
+      <div class="call-avatar-big" id="call-avatar">🧑</div>
+      <div class="call-name" id="call-name">Driver</div>
+      <div class="call-number" id="call-number">+91 98XXX XXXXX (Masked)</div>
+      <div class="call-status" id="call-status-text">Connecting…</div>
+      <div class="call-timer" id="call-timer">00:00</div>
+      <div class="call-waves">
+        <div class="call-wave"></div><div class="call-wave"></div><div class="call-wave"></div>
+        <div class="call-wave"></div><div class="call-wave"></div><div class="call-wave"></div>
+        <div class="call-wave"></div>
+      </div>
+      <button class="call-end-btn" onclick="endCall()">📵</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ MESSAGE MODAL ══════════ -->
+<div id="message-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal('message-modal')">✕</button>
+    <div class="modal-title" style="margin-bottom:12px">💬 Chat with Driver</div>
+    <div class="chat-header">
+      <div style="width:36px;height:36px;border-radius:50%;background:rgba(255,107,53,.2);display:flex;align-items:center;justify-content:center;font-size:16px" id="chat-avatar">🧑</div>
+      <div>
+        <div style="font-size:13px;font-weight:700" id="chat-driver-name">Driver</div>
+        <div style="font-size:10px;color:var(--green);font-family:var(--font-mono)">● Online</div>
+      </div>
+    </div>
+    <div class="chat-messages" id="chat-messages"></div>
+    <div class="quick-replies">
+      <button class="qr-btn" onclick="sendQuickReply('I am at the pickup point')">📍 At pickup</button>
+      <button class="qr-btn" onclick="sendQuickReply('Be there in 2 minutes')">⏱ 2 min</button>
+      <button class="qr-btn" onclick="sendQuickReply('Please wait for me')">🙏 Wait please</button>
+      <button class="qr-btn" onclick="sendQuickReply('Which entrance?')">🚪 Which entrance?</button>
+    </div>
+    <div class="chat-input-row">
+      <input class="chat-input" id="chat-input" type="text" placeholder="Type a message…" onkeydown="if(event.key==='Enter')sendChatMsg()"/>
+      <button class="chat-send-btn" onclick="sendChatMsg()">Send</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ SHARE TRIP MODAL ══════════ -->
+<div id="share-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal('share-modal')">✕</button>
+    <div class="modal-title">📤 Share Trip</div>
+    <div class="modal-sub">Share your live location with contacts</div>
+    <div class="share-preview">
+      <div class="share-preview-title">🔗 Live tracking link</div>
+      <div class="share-detail">🚗 <span id="share-driver-info">Driver · Vehicle</span></div>
+      <div class="share-detail">📍 <span id="share-pickup-info">Pickup location</span></div>
+      <div class="share-detail">🏁 <span id="share-drop-info">Destination</span></div>
+      <div class="share-detail">💰 <span id="share-fare-info">Estimated fare</span></div>
+    </div>
+    <div class="share-btns">
+      <div class="share-app-btn" onclick="simulateShare('WhatsApp')"><div class="share-app-icon">💚</div><div class="share-app-name">WhatsApp</div></div>
+      <div class="share-app-btn" onclick="simulateShare('SMS')"><div class="share-app-icon">💬</div><div class="share-app-name">SMS</div></div>
+      <div class="share-app-btn" onclick="simulateShare('Email')"><div class="share-app-icon">📧</div><div class="share-app-name">Email</div></div>
+      <div class="share-app-btn" onclick="simulateShare('Copy')"><div class="share-app-icon">📋</div><div class="share-app-name">Copy Link</div></div>
+    </div>
+    <div class="share-link-box" id="share-link-box">https://rideflow.app/track/loading…</div>
+    <button class="share-copy-btn" onclick="copyShareLink()">📋 Copy Tracking Link</button>
+  </div>
+</div>
+
+<!-- ══════════ MAP ══════════ -->
+<div id="map-container">
+  <div id="map">
+  <div id="map-drop-hint">📍 Click on the map to set your destination</div>
+
+  <!-- TRIP TOP BAR — slides down during active trip -->
+  <div id="trip-top-bar">
+    <div class="ttb-left">
+      <div class="ttb-car" id="ttb-car-icon">🚗</div>
+      <div class="ttb-info">
+        <div class="ttb-status" id="ttb-status">Driver approaching</div>
+        <div class="ttb-sub" id="ttb-sub">Tracking live · Updates every 1.5s</div>
+      </div>
+    </div>
+    <div class="ttb-right">
+      <div class="ttb-eta-box">
+        <div class="ttb-eta-val" id="ttb-eta">–</div>
+        <div class="ttb-eta-lbl">min ETA</div>
+      </div>
+      <div class="ttb-dist-box">
+        <div class="ttb-dist-val" id="ttb-dist">–</div>
+        <div class="ttb-dist-lbl">km away</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FARE BOTTOM STRIP — shows during trip -->
+  <div id="fare-strip">
+    <div class="fs-item">
+      <div class="fs-val" style="color:var(--accent)" id="fs-fare">₹–</div>
+      <div class="fs-lbl">Fare</div>
+    </div>
+    <div class="fs-divider"></div>
+    <div class="fs-item">
+      <div class="fs-val" style="color:var(--accent2)" id="fs-dist">– km</div>
+      <div class="fs-lbl">Distance</div>
+    </div>
+    <div class="fs-divider"></div>
+    <div class="fs-item">
+      <div class="fs-val" style="color:var(--accent3)" id="fs-type">–</div>
+      <div class="fs-lbl">Ride type</div>
+    </div>
+    <div class="fs-divider"></div>
+    <div class="fs-action-btns">
+      <button class="fs-btn fs-btn-call" onclick="callDriver()">📞 Call</button>
+      <button class="fs-btn fs-btn-msg" onclick="messageDriver()">💬 Chat</button>
+      <button class="fs-btn fs-btn-share" onclick="shareTrip()">📤 Share</button>
+    </div>
+  </div>
+
+  <div class="map-overlay map-stats">
+    <div style="font-size:10px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:.08em;text-transform:uppercase">Live Stats</div>
+    <div class="stat-row"><span class="stat-label">Active Drivers</span><span class="stat-value accent" id="stat-drivers">0</span></div>
+    <div class="stat-row"><span class="stat-label">Update Rate</span><span class="stat-value accent2" id="stat-rate">1.5s</span></div>
+    <div class="stat-row"><span class="stat-label">DB Writes</span><span class="stat-value" id="stat-writes">0</span></div>
+    <div class="stat-row"><span class="stat-label">Geo Queries</span><span class="stat-value" id="stat-queries">0</span></div>
+    <div class="stat-row"><span class="stat-label">Ride Type</span><span class="stat-value" id="stat-ride-type" style="font-size:10px;color:var(--accent)">–</span></div>
+    <div class="stat-row"><span class="stat-label">Trip Status</span><span class="stat-value" id="stat-trip-status" style="font-size:10px">Idle</span></div>
+  </div>
+  <div class="map-overlay trip-banner" id="trip-banner">
+    <div class="trip-status-text" id="trip-status-text">–</div>
+    <div class="trip-status-sub" id="trip-status-sub">–</div>
+  </div>
+
+  <!-- MAP TOAST -->
+  <div id="map-toast">
+    <span class="mt-icon" id="mt-icon">📍</span>
+    <div class="mt-body">
+      <span class="mt-text" id="mt-text">–</span>
+      <span class="mt-sub"  id="mt-sub">–</span>
+    </div>
+  </div>
+
+  <!-- ROUTE PHASE BADGE -->
+  <div id="route-phase-badge">
+    <div class="phase-dot" id="phase-dot" style="background:#FF6B35"></div>
+    <span id="phase-label">To Pickup</span>
+  </div>
+
+  <!-- ARRIVAL POPUP — slides up from bottom -->
+  <div id="arrival-popup">
+    <div class="arrival-pulse">🚗</div>
+    <div class="arrival-title">Your driver is here!</div>
+    <div class="arrival-sub" id="arrival-sub">Please proceed to the pickup point</div>
+    <div class="arrival-driver-row">
+      <div class="arrival-avatar" id="arrival-avatar" style="background:rgba(255,107,53,.2)">🧑</div>
+      <div>
+        <div class="arrival-driver-name" id="arrival-driver-name">–</div>
+        <div class="arrival-driver-meta" id="arrival-driver-meta">–</div>
+        <div class="arrival-plate" id="arrival-plate">–</div>
+      </div>
+    </div>
+    <button class="arrival-btn" onclick="dismissArrival()">Got it — I'm coming! 👋</button>
+  </div>
+
+  <!-- DESTINATION POPUP — scales in from centre -->
+  <div id="destination-popup">
+    <span class="dest-confetti">🎉</span>
+    <div class="dest-title">You've arrived!</div>
+    <div class="dest-sub" id="dest-sub-text">Hope you had a great ride</div>
+    <div class="dest-stats">
+      <div class="dest-stat">
+        <div class="dest-stat-val" id="dest-dist" style="color:var(--accent2)">–</div>
+        <div class="dest-stat-lbl">Distance</div>
+      </div>
+      <div class="dest-stat">
+        <div class="dest-stat-val" id="dest-time" style="color:var(--accent3)">–</div>
+        <div class="dest-stat-lbl">Duration</div>
+      </div>
+      <div class="dest-stat">
+        <div class="dest-stat-val" id="dest-fare" style="color:var(--accent)">–</div>
+        <div class="dest-stat-lbl">Fare</div>
+      </div>
+    </div>
+    <div class="dest-actions">
+      <button class="dest-pay-btn" onclick="dismissDest();openPayment()">💳 Pay Now</button>
+      <button class="dest-rate-btn" onclick="dismissDest();openRating()">⭐ Rate</button>
+    </div>
+  </div>
+
+  <!-- ROUTE DISTANCE LABEL — floats above route line -->
+  <div id="route-dist-label">📍 <span id="rdl-dist">–</span> · <span id="rdl-eta">–</span></div>
+
+  <!-- LIVE TRIP STRIP — slides up from bottom of map -->
+  </div><!-- /#map -->
+
+  <div id="live-trip-strip">
+    <div class="lts-top">
+      <div class="lts-status">
+        <div class="lts-pulse" id="lts-pulse"></div>
+        <span class="lts-status-text" id="lts-status-text">Driver is on the way</span>
+      </div>
+      <div class="lts-actions">
+        <button class="lts-action-btn call" onclick="openCallModal()">📞 Call</button>
+        <button class="lts-action-btn" onclick="openMsgModal()">💬 Message</button>
+        <button class="lts-action-btn share" onclick="openShareModal()">📤 Share</button>
+      </div>
+    </div>
+    <div class="lts-meta">
+      <div class="lts-meta-item">
+        <div class="lts-meta-label">Remaining</div>
+        <div class="lts-meta-val" id="lts-remaining" style="color:var(--accent2)">–</div>
+        <div class="lts-meta-sub" id="lts-remaining-sub">to pickup</div>
+      </div>
+      <div class="lts-meta-item">
+        <div class="lts-meta-label">ETA</div>
+        <div class="lts-meta-val" id="lts-eta" style="color:var(--accent3)">–</div>
+        <div class="lts-meta-sub">minutes away</div>
+      </div>
+      <div class="lts-meta-item">
+        <div class="lts-meta-label">Fare</div>
+        <div class="lts-meta-val" id="lts-fare" style="color:var(--accent)">–</div>
+        <div class="lts-meta-sub">estimated</div>
+      </div>
+    </div>
+    <div class="lts-eta-bar-wrap">
+      <div class="lts-eta-bar-bg"><div class="lts-eta-bar-fill" id="lts-eta-bar" style="width:100%"></div></div>
+      <div class="lts-eta-labels"><span id="lts-bar-left">Start</span><span id="lts-bar-right">–</span></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ══════════ CALL MODAL ══════════ -->
+<div id="call-modal-overlay" onclick="if(event.target===this)endCall()">
+  <div id="call-modal-box">
+    <div class="call-avatar-ring" id="call-avatar-ring" style="background:rgba(74,222,128,.15)">🧑</div>
+    <div class="call-name" id="call-modal-name">Driver</div>
+    <div class="call-status" id="call-status-text">Calling…</div>
+    <div class="call-vehicle" id="call-vehicle-badge">🚗 –</div>
+    <div class="call-timer" id="call-timer"></div>
+    <button class="call-end-btn" onclick="endCall()">📵</button>
+    <div style="font-size:10px;color:var(--muted);margin-top:12px;font-family:var(--font-mono)">Number masked for privacy</div>
+  </div>
+</div>
+
+<!-- ══════════ MESSAGE MODAL ══════════ -->
+<div id="msg-modal-overlay" onclick="if(event.target===this)closeMsgModal()">
+  <div id="msg-modal-box">
+    <div class="msg-header">
+      <div class="msg-avatar" id="msg-avatar" style="background:rgba(255,107,53,.2)">🧑</div>
+      <div>
+        <div style="font-size:14px;font-weight:700" id="msg-driver-name">Driver</div>
+        <div style="font-size:11px;color:var(--green);font-family:var(--font-mono)">● Online</div>
+      </div>
+      <button onclick="closeMsgModal()" style="margin-left:auto;background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer">✕</button>
+    </div>
+    <div class="msg-chat-area" id="msg-chat-area"></div>
+    <div class="msg-quick-row">
+      <button class="msg-quick" onclick="sendQuickMsg(this)">On my way 👍</button>
+      <button class="msg-quick" onclick="sendQuickMsg(this)">Wait 2 mins ⏳</button>
+      <button class="msg-quick" onclick="sendQuickMsg(this)">At the gate 🚪</button>
+      <button class="msg-quick" onclick="sendQuickMsg(this)">Can't find you 📍</button>
+    </div>
+    <div class="msg-input-row">
+      <input class="msg-input" id="msg-input" type="text" placeholder="Type a message…" onkeydown="if(event.key==='Enter')sendMsg()"/>
+      <button class="msg-send-btn" onclick="sendMsg()">➤</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ SHARE MODAL ══════════ -->
+<div id="share-modal-overlay" onclick="if(event.target===this)closeShareModal()">
+  <div id="share-modal-box">
+    <button onclick="closeShareModal()" style="float:right;background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;margin-top:-4px">✕</button>
+    <div style="font-size:18px;font-weight:800;margin-bottom:4px">📤 Share Trip</div>
+    <div style="font-size:12px;color:var(--muted);font-family:var(--font-mono);margin-bottom:4px" id="share-sub">Share your live trip details</div>
+    <div class="share-link-box">
+      <span id="share-link-text">rideflow.app/track/–</span>
+      <button class="share-copy-btn" onclick="copyShareLink()">Copy</button>
+    </div>
+    <div class="share-methods">
+      <div class="share-method-btn" onclick="shareVia('WhatsApp')" style="border-color:rgba(37,211,102,.3)">
+        <div class="share-method-icon">💬</div><div class="share-method-name" style="color:#25d366">WhatsApp</div>
+      </div>
+      <div class="share-method-btn" onclick="shareVia('SMS')" style="border-color:rgba(96,165,250,.3)">
+        <div class="share-method-icon">📱</div><div class="share-method-name" style="color:#60a5fa">SMS</div>
+      </div>
+      <div class="share-method-btn" onclick="shareVia('Email')" style="border-color:rgba(255,107,53,.3)">
+        <div class="share-method-icon">📧</div><div class="share-method-name" style="color:var(--accent)">Email</div>
+      </div>
+      <div class="share-method-btn" onclick="shareVia('Maps')" style="border-color:rgba(167,139,250,.3)">
+        <div class="share-method-icon">🗺️</div><div class="share-method-name" style="color:var(--purple)">Maps</div>
+      </div>
+    </div>
+    <div class="share-copied" id="share-copied">✅ Link copied to clipboard!</div>
+    <div style="font-size:10px;color:var(--muted);font-family:var(--font-mono);text-align:center;margin-top:8px">Link expires when trip ends</div>
+  </div>
+</div>
+
+<!-- ══════════ TRIP CODE MODAL ══════════ -->
+<div id="trip-code-modal" class="modal-backdrop">
+  <div class="modal-box" style="max-width:340px">
+    <button class="modal-close" onclick="closeModal('trip-code-modal')">✕</button>
+    <div class="modal-title">🔐 Trip Verification Code</div>
+    <div class="modal-sub">Enter the code your driver shows you to verify the ride</div>
+
+    <!-- Show code section (user's own code to share WITH driver) -->
+    <div id="tc-show-section">
+      <div style="background:var(--bg);border:2px solid var(--accent);border-radius:12px;padding:16px;text-align:center;margin-bottom:14px">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:6px">Your Code</div>
+        <div style="font-size:32px;font-weight:800;font-family:var(--font-mono);color:var(--accent);letter-spacing:4px" id="tc-display-code">RF–––</div>
+        <div style="font-size:10px;color:var(--muted);font-family:var(--font-mono);margin-top:6px">Show this to your driver</div>
+      </div>
+    </div>
+
+    <!-- Enter driver's code section -->
+    <div style="font-size:11px;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px">Enter driver's promo / verification code:</div>
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <input id="tc-input" type="text" placeholder="e.g. RF-4821 or RIDE20"
+        style="flex:1;background:var(--bg);border:1.5px solid var(--border);border-radius:8px;padding:10px 14px;font-family:var(--font-mono);font-size:14px;font-weight:700;color:var(--text);outline:none;letter-spacing:2px;text-transform:uppercase"
+        oninput="this.value=this.value.toUpperCase()"
+        onkeydown="if(event.key==='Enter')verifyTripCode()"/>
+      <button onclick="verifyTripCode()" style="background:var(--accent);color:white;border:none;border-radius:8px;padding:10px 16px;font-family:var(--font-head);font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap">Verify</button>
+    </div>
+
+    <!-- Result banner -->
+    <div id="tc-result" style="display:none;border-radius:8px;padding:10px 14px;font-size:12px;font-weight:700;margin-bottom:10px;text-align:center"></div>
+
+    <!-- Valid promo codes hint -->
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+      <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);margin-bottom:6px">Driver Promo Codes</div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px" id="tc-hints">
+        <span style="background:rgba(78,205,196,.1);border:1px solid rgba(78,205,196,.3);border-radius:5px;padding:3px 8px;font-family:var(--font-mono);font-size:10px;color:var(--accent2)">RIDE20 · ₹20 off</span>
+        <span style="background:rgba(78,205,196,.1);border:1px solid rgba(78,205,196,.3);border-radius:5px;padding:3px 8px;font-family:var(--font-mono);font-size:10px;color:var(--accent2)">FLOW30 · ₹30 off</span>
+        <span style="background:rgba(78,205,196,.1);border:1px solid rgba(78,205,196,.3);border-radius:5px;padding:3px 8px;font-family:var(--font-mono);font-size:10px;color:var(--accent2)">FIRST50 · ₹50 off</span>
+        <span style="background:rgba(78,205,196,.1);border:1px solid rgba(78,205,196,.3);border-radius:5px;padding:3px 8px;font-family:var(--font-mono);font-size:10px;color:var(--accent2)">DEMO · ₹40 off</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- QR helper -->
+<script>
+function drawQR(canvas, text) {
+  var ctx = canvas.getContext('2d');
+  var size = canvas.width;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,size,size);
+  var cells = 21, cell = Math.floor(size/cells);
+  ctx.fillStyle = '#000';
+  function sq(x,y,s){ctx.fillRect(x*cell,y*cell,s*cell,s*cell);ctx.fillStyle='#fff';ctx.fillRect((x+1)*cell,(y+1)*cell,(s-2)*cell,(s-2)*cell);ctx.fillStyle='#000';ctx.fillRect((x+2)*cell,(y+2)*cell,(s-4)*cell,(s-4)*cell);ctx.fillStyle='#000';}
+  sq(0,0,7); sq(14,0,7); sq(0,14,7);
+  for(var i=8;i<13;i++){if(i%2===0){ctx.fillRect(i*cell,6*cell,cell,cell);ctx.fillRect(6*cell,i*cell,cell,cell);}}
+  var h=0; for(var c=0;c<text.length;c++) h=(h*31+text.charCodeAt(c))&0xffffffff;
+  for(var r=9;r<cells-8;r++){for(var col=9;col<cells-8;col++){h=(h*1664525+1013904223)&0xffffffff;if((h>>>16)&1)ctx.fillRect(col*cell,r*cell,cell,cell);}}
+  ctx.strokeStyle='#FF6B35'; ctx.lineWidth=2; ctx.strokeRect(1,1,size-2,size-2);
+}
+</script>
+
+<script>
+// ═══════════════════════════════════════════════════
+// RIDEFLOW — FULL APPLICATION
+// ═══════════════════════════════════════════════════
+var API     = '';
+var USER_ID = 'user_' + Math.random().toString(36).slice(2, 8);
+
+var map, userMarker, dropMarker, driverMarkers = {}, routeLine;
+var userLat = null, userLng = null, dropLat = null, dropLng = null, dropName = '';
+var currentTrip = null, activeDriver = null;
+var writeCount = 0, queryCount = 0;
+var locationInterval = null, driverPollInterval = null, tripPollInterval = null;
+var fareData = {}, tripStartTime = null;
+var selectedRideType = 'mini', appliedPromo = null, surgeMultiplier = 1.0;
+var scheduledTime = 'now', ratingGiven = 0, isAnonymous = false;
+var tripHistory = [];
+// Live trip strip state
+var ltsEtaTotal = 0, ltsEtaRemaining = 0, ltsEtaInterval = null;
+var ltsTotalDist = 0;
+
+// Ride type multipliers
+var RIDE_TYPES = {
+  mini:  { mult: 1.0,  label: 'Mini',  emoji: '🚗' },
+  sedan: { mult: 1.3,  label: 'Sedan', emoji: '🚙' },
+  suv:   { mult: 1.6,  label: 'SUV',   emoji: '🚐' },
+  auto:  { mult: 0.75, label: 'Auto',  emoji: '🛺' },
+  bike:  { mult: 0.5,  label: 'Bike',  emoji: '🏍️' },
+  xl:    { mult: 1.9,  label: 'XL',    emoji: '🚌' }
+};
+
+// Promo codes
+var PROMOS = { 'FIRST50': 50, 'RIDE20': 20, 'FLOW30': 30, 'DEMO': 40 };
+
+// Bengaluru places
+var PLACES = [
+  {name:'Kempegowda International Airport',addr:'Devanahalli',lat:13.1986,lng:77.7066},
+  {name:'MG Road Metro Station',addr:'MG Road',lat:12.9756,lng:77.6094},
+  {name:'Indiranagar 100 Feet Road',addr:'Indiranagar',lat:12.9784,lng:77.6408},
+  {name:'Koramangala 5th Block',addr:'Koramangala',lat:12.9352,lng:77.6245},
+  {name:'Whitefield Tech Park',addr:'Whitefield',lat:12.9698,lng:77.7499},
+  {name:'Jayanagar 4th Block',addr:'Jayanagar',lat:12.9250,lng:77.5938},
+  {name:'Electronic City Phase 1',addr:'Electronic City',lat:12.8458,lng:77.6603},
+  {name:'Lalbagh Botanical Garden',addr:'Mavalli',lat:12.9507,lng:77.5848},
+  {name:'Vidhana Soudha',addr:'Dr Ambedkar Veedhi',lat:12.9792,lng:77.5913},
+  {name:'UB City Mall',addr:'Vittal Mallya Road',lat:12.9716,lng:77.5979},
+  {name:'Hebbal Flyover',addr:'Hebbal',lat:13.0358,lng:77.5970},
+  {name:'HSR Layout Sector 7',addr:'HSR Layout',lat:12.9116,lng:77.6389},
+  {name:'Marathahalli Bridge',addr:'Marathahalli',lat:12.9591,lng:77.6974},
+  {name:'Cubbon Park',addr:'Kasturba Road',lat:12.9763,lng:77.5929},
+  {name:'Forum Mall Koramangala',addr:'Koramangala',lat:12.9342,lng:77.6108},
+  {name:'Manyata Tech Park',addr:'Nagavara',lat:13.0478,lng:77.6232},
+  {name:'Silk Board Junction',addr:'BTM Layout',lat:12.9172,lng:77.6233},
+  {name:'Rajajinagar Metro',addr:'Rajajinagar',lat:12.9908,lng:77.5553},
+  {name:'Yeshwanthpur Metro',addr:'Yeshwanthpur',lat:13.0229,lng:77.5487},
+  {name:'Namma Udupi Restaurant',addr:'Jayanagar 4th Block',lat:12.9235,lng:77.5930}
+];
+
+// ── INIT ─────────────────────────────────────────
+window.addEventListener('load', function() {
+  initMap();
+  startClock();
+  checkServerStatus();
+  setInterval(checkServerStatus, 8000);
+  buildHistory();
+  loadLeaderboard();
+  log('System initialized', 'ok');
+  log('User ID: ' + USER_ID, 'info');
+  var ov = document.getElementById('loading-overlay');
+  ov.classList.remove('visible');
+  setTimeout(function(){ov.classList.add('hidden');}, 1800);
+});
+
+// ── SMOOTH MARKER ANIMATION ──────────────────────────
+// Linearly interpolates a Leaflet marker to a new position over `ms` milliseconds
+function smoothMoveMarker(marker, toLat, toLng, ms) {
+  var from = marker.getLatLng();
+  var startTime = null;
+  var fLat = from.lat, fLng = from.lng;
+  function step(ts) {
+    if(!startTime) startTime = ts;
+    var p = Math.min((ts - startTime) / ms, 1);
+    var ease = p < 0.5 ? 2*p*p : -1+(4-2*p)*p; // ease in-out
+    marker.setLatLng([fLat + (toLat - fLat)*ease, fLng + (toLng - fLng)*ease]);
+    if(p < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// ── MAP ───────────────────────────────────────────
+function initMap() {
+  map = L.map('map',{zoomControl:true}).setView([12.9716,77.5946],14);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap',maxZoom:19}).addTo(map);
+  map.on('click', function(e) {
+    if (!userLat || currentTrip) return;
+    setDropLocation(e.latlng.lat, e.latlng.lng, 'Map pin ('+e.latlng.lat.toFixed(4)+', '+e.latlng.lng.toFixed(4)+')');
+    document.getElementById('input-destination').value = 'Pin: '+e.latlng.lat.toFixed(4)+', '+e.latlng.lng.toFixed(4);
+  });
+  log('Leaflet map loaded · OpenStreetMap tiles', 'info');
+}
+
+function startClock() {
+  setInterval(function(){
+    document.getElementById('header-time').textContent = new Date().toLocaleTimeString('en-US',{hour12:false});
+  }, 1000);
+}
+
+// ── SERVER STATUS ─────────────────────────────────
+function checkServerStatus() {
+  fetch(API+'/api/status').then(function(r){return r.json();}).then(function(d){
+    var ok = d.redis && d.redis.connected;
+    ['','2'].forEach(function(s){
+      setDot('redis-dot'+s,'redis-status'+s, ok?'Connected':'Demo Mode', ok?'dot-green':'dot-yellow');
+    });
+    document.getElementById('mode-badge').textContent = ok?'LIVE':'DEMO';
+    if(d.surgeMultiplier) updateSurgeDisplay(d.surgeMultiplier);
+    setDot('mongo-dot','mongo-status','Demo Mode','dot-yellow');
+  }).catch(function(){
+    ['','2'].forEach(function(s){setDot('redis-dot'+s,'redis-status'+s,'Offline','dot-red');});
+    setDot('mongo-dot','mongo-status','Offline','dot-red');
+    log('Server unreachable — check backend','warn');
+  });
+}
+
+function setDot(dotId, labelId, text, cls) {
+  var d=document.getElementById(dotId); if(d) d.className='status-dot '+cls;
+  var l=document.getElementById(labelId); if(l) l.textContent=text;
+}
+
+// ── TABS ──────────────────────────────────────────
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(function(b,i){b.classList.remove('active');});
+  document.querySelectorAll('.tab-pane').forEach(function(p){p.classList.remove('active');});
+  var tabs=['book','driver','safety','history','system'];
+  var idx=tabs.indexOf(name);
+  document.querySelectorAll('.tab-btn')[idx].classList.add('active');
+  document.getElementById('tab-'+name).classList.add('active');
+  if(name==='system'){loadLeaderboard();}
+}
+
+// ── GEOLOCATION ───────────────────────────────────
+function startTracking() {
+  var btn=document.getElementById('btn-locate');
+  btn.disabled=true; btn.textContent='⏳ Detecting…';
+  log('Requesting Geolocation API...','info');
+  if(!navigator.geolocation){useFallbackLocation();return;}
+  var settled=false;
+  var ft=setTimeout(function(){if(settled)return;settled=true;log('Timed out — using Bengaluru demo','warn');useFallbackLocation();},6000);
+  navigator.geolocation.getCurrentPosition(
+    function(pos){if(settled)return;settled=true;clearTimeout(ft);log('GPS fix obtained','ok');onLocationSuccess(pos.coords.latitude,pos.coords.longitude);},
+    function(err){if(settled)return;settled=true;clearTimeout(ft);log('Geo error ('+err.code+') — using demo','warn');useFallbackLocation();},
+    {enableHighAccuracy:false,maximumAge:0}
+  );
+}
+
+function useFallbackLocation() {
+  onLocationSuccess(12.9716+(Math.random()-.5)*.01, 77.5946+(Math.random()-.5)*.01);
+  log('Using simulated location (Bengaluru)','warn');
+}
+
+function onLocationSuccess(lat, lng) {
+  userLat=lat; userLng=lng;
+  document.getElementById('user-lat').textContent=lat.toFixed(6);
+  document.getElementById('user-lng').textContent=lng.toFixed(6);
+  ['','2'].forEach(function(s){setDot('geo-dot'+s,'geo-status'+s,'Active','dot-green');});
+  document.getElementById('input-pickup').value='Your location ('+lat.toFixed(4)+', '+lng.toFixed(4)+')';
+  placeUserMarker(lat,lng);
+  map.setView([lat,lng],14);
+  document.getElementById('trip-planner').style.display='block';
+  document.getElementById('map-drop-hint').style.display='block';
+  document.getElementById('btn-locate').textContent='📍 Tracking Active';
+  // Check surge (random for demo — high demand evenings)
+  var hr=new Date().getHours();
+  if(hr>=17&&hr<=21){surgeMultiplier=1.5;document.getElementById('surge-banner').style.display='flex';document.getElementById('surge-mult').textContent='1.5×';}
+  else if(hr>=7&&hr<=9){surgeMultiplier=1.3;document.getElementById('surge-banner').style.display='flex';document.getElementById('surge-mult').textContent='1.3×';}
+  sendLocationUpdate(lat,lng).then(function(){
+    document.getElementById('btn-find').disabled=false;
+    loadDriverMarkers();
+    driverPollInterval=setInterval(loadDriverMarkers,2500);
+    locationInterval=setInterval(function(){sendLocationUpdate(userLat,userLng);},5000);
+    log('Location tracking started','ok');
+  }).catch(function(){
+    document.getElementById('btn-find').disabled=false;
+    loadDriverMarkers();
+    driverPollInterval=setInterval(loadDriverMarkers,2500);
+    locationInterval=setInterval(function(){sendLocationUpdate(userLat,userLng);},5000);
+  });
+}
+
+// ── AUTOCOMPLETE ──────────────────────────────────
+function onDestInput(val) {
+  if(val.length<2){closeAutocomplete();return;}
+  var q=val.toLowerCase();
+  var matches=PLACES.filter(function(p){return p.name.toLowerCase().indexOf(q)>=0||p.addr.toLowerCase().indexOf(q)>=0;}).slice(0,6);
+  var list=document.getElementById('autocomplete-list');
+  if(!matches.length){closeAutocomplete();return;}
+  list.innerHTML='';
+  matches.forEach(function(place){
+    var item=document.createElement('div');
+    item.className='autocomplete-item';
+    item.innerHTML='<span class="place-name">'+place.name+'</span><span class="place-addr">'+place.addr+'</span>';
+    item.onclick=function(){document.getElementById('input-destination').value=place.name;closeAutocomplete();setDropLocation(place.lat,place.lng,place.name);};
+    list.appendChild(item);
+  });
+  list.classList.add('open');
+}
+function onDestFocus(){var v=document.getElementById('input-destination').value;if(v.length>=2)onDestInput(v);}
+function closeAutocomplete(){document.getElementById('autocomplete-list').classList.remove('open');}
+document.addEventListener('click',function(e){if(!e.target.closest('.autocomplete-wrap'))closeAutocomplete();});
+
+// ── SET DROP ──────────────────────────────────────
+function setDropLocation(lat, lng, name) {
+  dropLat=lat; dropLng=lng; dropName=name;
+  if(dropMarker)map.removeLayer(dropMarker);
+  dropMarker=L.marker([lat,lng],{icon:L.divIcon({className:'',html:'<div style="width:22px;height:22px;background:#4ECDC4;border-radius:4px;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-size:11px">🏁</div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(map).bindPopup('<b>'+name+'</b>');
+  document.getElementById('map-drop-hint').style.display='none';
+  calculateAndShowFare(lat,lng);
+  document.getElementById('ride-type-section').style.display='block';
+  document.getElementById('promo-section').style.display='block';
+  document.getElementById('schedule-row').style.display='flex';
+  if(userLat)map.fitBounds([[userLat,userLng],[lat,lng]],{padding:[60,60]});
+  document.getElementById('btn-request').disabled=false;
+  // Update driver tab
+  document.getElementById('trip-pickup-addr').textContent=document.getElementById('input-pickup').value;
+  document.getElementById('trip-drop-addr').textContent=name;
+  log('Destination set: '+name,'info');
+}
+
+// ── FARE CALCULATION ──────────────────────────────
+function haversineKm(lat1,lng1,lat2,lng2) {
+  var R=6371,dLat=(lat2-lat1)*Math.PI/180,dLng=(lng2-lng1)*Math.PI/180;
+  var a=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)*Math.sin(dLng/2);
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+
+function calculateAndShowFare(dLat, dLng) {
+  var dist=haversineKm(userLat,userLng,dLat,dLng);
+  var distR=Math.round(dist*10)/10;
+  var base=30, perKm=15;
+  var rt=RIDE_TYPES[selectedRideType];
+  var dc=Math.round(distR*perKm*rt.mult);
+  var sub=base+dc;
+  var surgeAdd=surgeMultiplier>1?Math.round(sub*(surgeMultiplier-1)):0;
+  var subtotalSurge=sub+surgeAdd;
+  var gst=Math.round(subtotalSurge*.05);
+  var promoDisc=appliedPromo?Math.min(PROMOS[appliedPromo],subtotalSurge):0;
+  var total=subtotalSurge+gst-promoDisc;
+  var eta=Math.ceil(distR*3);
+
+  fareData={dist:distR,base:base,distCharge:dc,surgeAdd:surgeAdd,gst:gst,promoDisc:promoDisc,total:total,eta:eta};
+
+  document.getElementById('fare-km').textContent=distR.toFixed(1)+' km';
+  document.getElementById('fare-dist-charge').textContent='₹'+dc+(surgeMultiplier>1?' (×'+surgeMultiplier+')':'');
+  document.getElementById('fare-gst').textContent='₹'+gst;
+  document.getElementById('fare-eta').textContent='~'+eta+' min';
+  document.getElementById('fare-total').textContent='₹'+total;
+
+  if(surgeAdd>0){document.getElementById('fare-surge-row').style.display='flex';document.getElementById('fare-surge-val').textContent='+₹'+surgeAdd;}
+  else{document.getElementById('fare-surge-row').style.display='none';}
+  if(promoDisc>0){document.getElementById('fare-promo-row').style.display='flex';document.getElementById('fare-promo-val').textContent='-₹'+promoDisc;}
+  else{document.getElementById('fare-promo-row').style.display='none';}
+
+  document.getElementById('fare-box').classList.add('visible');
+
+  // Update ride type prices
+  Object.keys(RIDE_TYPES).forEach(function(k){
+    var rdc=Math.round(distR*perKm*RIDE_TYPES[k].mult);
+    var rtotal=base+rdc+Math.round((base+rdc)*.05);
+    var el=document.getElementById('rt-'+k+'-price');
+    if(el)el.textContent='₹'+rtotal;
+  });
+}
+
+// ── RIDE TYPE ─────────────────────────────────────
+function selectRideType(type, el) {
+  selectedRideType=type;
+  document.querySelectorAll('.ride-type-btn').forEach(function(b){b.classList.remove('selected');});
+  el.classList.add('selected');
+  document.getElementById('stat-ride-type').textContent=RIDE_TYPES[type].emoji+' '+RIDE_TYPES[type].label;
+  if(dropLat)calculateAndShowFare(dropLat,dropLng);
+  log('Ride type: '+RIDE_TYPES[type].label,'info');
+}
+
+// ── PROMO ─────────────────────────────────────────
+function applyPromo() {
+  var code=document.getElementById('promo-input').value.trim().toUpperCase();
+  if(!code){return;}
+  if(PROMOS[code]){
+    appliedPromo=code;
+    document.getElementById('promo-input-row').style.display='none';
+    var tw=document.getElementById('promo-tag-wrap');
+    tw.innerHTML='<div class="promo-tag">🎟️ '+code+' <button class="promo-remove" onclick="removePromo()">✕</button></div>';
+    if(dropLat)calculateAndShowFare(dropLat,dropLng);
+    log('Promo applied: '+code+' → -₹'+PROMOS[code],'ok');
+  } else {
+    document.getElementById('promo-input').style.borderColor='var(--red)';
+    setTimeout(function(){document.getElementById('promo-input').style.borderColor='';},2000);
+    log('Invalid promo code: '+code,'warn');
+  }
+}
+
+function removePromo() {
+  appliedPromo=null;
+  document.getElementById('promo-tag-wrap').innerHTML='';
+  document.getElementById('promo-input-row').style.display='flex';
+  document.getElementById('promo-input').value='';
+  if(dropLat)calculateAndShowFare(dropLat,dropLng);
+}
+
+// ── LOCATION SEND ─────────────────────────────────
+function sendLocationUpdate(lat, lng) {
+  writeCount++; document.getElementById('stat-writes').textContent=writeCount;
+  return fetch(API+'/api/updateLocation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    userId:    USER_ID,
+    lat:       lat,
+    lng:       lng,
+    type:      'user',
+    tripId:    currentTrip ? currentTrip.tripId : null,
+    timestamp: Date.now(),
+    speed:     0,    // browser Geolocation API speed (0 for demo)
+    accuracy:  10
+  })});
+}
+
+// ── MARKERS ───────────────────────────────────────
+function placeUserMarker(lat, lng) {
+  if(userMarker)map.removeLayer(userMarker);
+  userMarker=L.marker([lat,lng],{icon:L.divIcon({className:'user-marker-icon',html:'<div style="width:20px;height:20px;background:#FF6B35;border-radius:50%;border:3px solid white;animation:markerPulse 2s infinite;box-shadow:0 0 0 0 rgba(255,107,53,.6)"></div>',iconSize:[20,20],iconAnchor:[10,10]})}).addTo(map).bindPopup('<b>You</b><br><code style="font-size:10px">Redis: GEOADD user_locations</code>');
+}
+
+function loadDriverMarkers() {
+  fetch(API+'/api/driverPositions').then(function(r){return r.json();}).then(function(d){
+    if(!d.success)return;
+    var n=d.drivers.length;
+    ['','2'].forEach(function(s){
+      var dc=document.getElementById('drivers-count'+s); if(dc)dc.textContent=n;
+      setDot('drivers-dot'+s,'drivers-count'+s,n.toString(),'dot-green');
+    });
+    document.getElementById('stat-drivers').textContent=n;
+    d.drivers.forEach(function(driver){
+      if(driverMarkers[driver.id]){driverMarkers[driver.id].marker.setLatLng([driver.lat,driver.lng]);}
+      else{
+        var m=L.marker([driver.lat,driver.lng],{icon:L.divIcon({className:'driver-marker-icon',html:'<div style="width:28px;height:28px;background:'+(driver.color||'#FF6B35')+';border-radius:50% 50% 50% 4px;transform:rotate(-45deg);border:2px solid white;box-shadow:0 2px 8px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center"><span style="transform:rotate(45deg);font-size:12px">🚗</span></div>',iconSize:[28,28],iconAnchor:[14,14]})}).addTo(map).bindPopup('<b>'+driver.name+'</b><br><span style="font-size:11px;color:#888">'+driver.vehicle+' · '+driver.plate+'</span>');
+        driverMarkers[driver.id]={marker:m,data:driver};
+      }
+    });
+  }).catch(function(){});
+}
+
+// ── FIND DRIVER ───────────────────────────────────
+function findNearestDriver() {
+  if(!userLat)return;
+  log('GEORADIUS query: driver_locations 10km','redis');
+  sendLocationUpdate(userLat,userLng).catch(function(){});
+  setTimeout(function(){
+    fetch(API+'/api/nearestDriver?lat='+userLat+'&lng='+userLng+'&radius=10').then(function(r){return r.json();}).then(function(d){
+      queryCount++; document.getElementById('stat-queries').textContent=queryCount;
+      if(!d.nearest){log('No drivers found — try again','warn');showMapToast('⚠️','No drivers nearby','Expand search radius or try again',3000);return;}
+      activeDriver=d.nearest;
+      displayDriverCard(activeDriver);
+      var dLat=parseFloat(activeDriver.lat), dLng=parseFloat(activeDriver.lng);
+      if(dLat&&dLng) drawRoute(userLat,userLng,dLat,dLng);
+      showMapToast('✅','Driver found!',activeDriver.name+' · '+activeDriver.distance+' km away',4000);
+      log('Nearest: '+activeDriver.name+' · '+activeDriver.distance+' km · ETA '+activeDriver.eta+' min','ok');
+      log('Redis: GEORADIUS driver_locations '+userLat.toFixed(4)+' '+userLng.toFixed(4)+' 10 km ASC','redis');
+      // Enable request button now that we have a driver
+      document.getElementById('btn-request').disabled=false;
+    }).catch(function(e){log('Find driver error: '+e.message,'warn');});
+  },800);
+}
+
+function displayDriverCard(driver) {
+  document.getElementById('no-driver-yet').style.display='none';
+  document.getElementById('driver-detail-content').style.display='block';
+  document.getElementById('driver-name').textContent=driver.name||'–';
+  document.getElementById('driver-vehicle').textContent=driver.vehicle+' · '+driver.plate;
+  document.getElementById('driver-eta').textContent=driver.eta+' min';
+  document.getElementById('driver-dist').textContent=driver.distance+' km';
+  document.getElementById('driver-rating').textContent='⭐ '+driver.rating;
+  document.getElementById('driver-plate').textContent=driver.plate;
+  document.getElementById('driver-trips').textContent=Math.floor(Math.random()*800+200);
+  document.getElementById('driver-since').textContent='20'+Math.floor(Math.random()*4+19);
+  var av=document.getElementById('driver-avatar');
+  av.style.background=driver.color+'33'; av.textContent='🧑';
+  // Also fill rating modal
+  document.getElementById('rate-driver-name').textContent=driver.name;
+  document.getElementById('rate-vehicle').textContent=driver.vehicle+' · '+driver.plate;
+  document.getElementById('rate-avatar').style.background=driver.color+'33';
+}
+
+// ── REQUEST RIDE ──────────────────────────────────
+function requestRide() {
+  if(!userLat)return;
+  if(!dropLat||!dropLng){log('Please set a destination first','warn');showMapToast('📍','Set a destination','Search or click on the map',3500);document.getElementById('input-destination').focus();return;}
+  if(!activeDriver){
+    log('Finding driver first...','info');
+    // find driver then auto-request
+    fetch(API+'/api/nearestDriver?lat='+userLat+'&lng='+userLng+'&radius=10')
+      .then(function(r){return r.json();})
+      .then(function(d){
+        queryCount++; document.getElementById('stat-queries').textContent=queryCount;
+        if(!d.nearest){log('No drivers found','warn');showMapToast('⚠️','No drivers nearby','Try again in a moment',3000);return;}
+        activeDriver=d.nearest;
+        displayDriverCard(activeDriver);
+        var dLat=parseFloat(activeDriver.lat), dLng=parseFloat(activeDriver.lng);
+        if(dLat&&dLng) drawRoute(userLat,userLng,dLat,dLng);
+        log('Driver found: '+activeDriver.name,'ok');
+        doRequestRide();
+      })
+      .catch(function(e){log('Find driver error: '+e.message,'warn');});
+    return;
+  }
+  doRequestRide();
+}
+
+function doRequestRide() {
+  lastTripStatus=''; toDropRouteDrawn=false;
+  clearRoutes(); dismissArrival(); dismissDest();
+  document.getElementById('route-phase-badge').classList.remove('show');
+  log('Requesting '+RIDE_TYPES[selectedRideType].label+' ride...','info');
+  tripStartTime=Date.now();
+  fetch(API+'/api/requestRide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      userId:USER_ID,
+      pickupLat:userLat, pickupLng:userLng,
+      dropLat:dropLat,   dropLng:dropLng,
+      fareData:{
+        baseFare:     fareData.base        || 30,
+        distCharge:   fareData.distCharge  || 0,
+        surgeAdd:     fareData.surgeAdd    || 0,
+        surgeMultiplier: surgeMultiplier   || 1.0,
+        gst:          fareData.gst         || 0,
+        promoDisc:    fareData.promoDisc   || 0,
+        promoCode:    appliedPromo         || null,
+        totalFare:    fareData.total       || 0,
+        distance:     fareData.dist        || 0,
+        eta:          fareData.eta         || 0,
+        rideType:     selectedRideType     || 'mini',
+        rideTypeLabel: RIDE_TYPES[selectedRideType]? RIDE_TYPES[selectedRideType].label : 'Mini'
+      }
+    })})
+  .then(function(r){return r.json();})
+  .then(function(d){
+    if(!d.success){log('Ride request failed: '+(d.error||''),'warn');return;}
+    currentTrip=d.trip;
+    if(!currentTrip.estimatedFare||currentTrip.estimatedFare<30)currentTrip.estimatedFare=fareData.total||50;
+    showTripBanner(RIDE_TYPES[selectedRideType].emoji+' Driver is on the way!', activeDriver.name+' · ETA ~'+fareData.eta+' min');
+    document.getElementById('stat-trip-status').textContent='Active';
+    showLiveTripStrip('approaching', fareData.eta||5, fareData.dist||1);
+    // Buttons
+    document.getElementById('btn-request').style.display='none';
+    document.getElementById('btn-find').style.display='none';
+    document.getElementById('btn-complete').style.display='block';
+    document.getElementById('btn-cancel').style.display='block';
+    // Trip progress card
+    document.getElementById('trip-progress-card').style.display='block';
+    document.getElementById('trip-status-label').textContent='Driver approaching';
+    document.getElementById('trip-eta-label').textContent='ETA: '+fareData.eta+' min';
+    writeCount+=2; document.getElementById('stat-writes').textContent=writeCount;
+    log('Ride matched! Trip: '+currentTrip.tripId,'ok');
+    log('Redis: SET trip:'+currentTrip.tripId,'redis');
+    log('MongoDB: db.trips.insertOne({...})','mongo');
+    tripPollInterval=setInterval(function(){pollTripStatus(currentTrip.tripId);},2000);
+    animateProgress(10,40,8000);
+  }).catch(function(e){log('Request error: '+e.message,'warn');});
+}
+
+function animateProgress(from, to, duration) {
+  var bar=document.getElementById('trip-progress-bar');
+  if(!bar)return;
+  var start=null;
+  function step(ts){
+    if(!start)start=ts;
+    var p=Math.min((ts-start)/duration,1);
+    bar.style.width=(from+(to-from)*p)+'%';
+    if(p<1)requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// ── TRIP POLLING ──────────────────────────────────
+// Phase tracking to avoid duplicate notifications
+var lastTripStatus = '';
+var toDropRouteDrawn = false;
+
+function pollTripStatus(tripId) {
+  fetch(API+'/api/tripStatus/'+tripId).then(function(r){return r.json();}).then(function(d){
+    if(!d.success)return;
+    var trip=d.trip;
+    var dLat=parseFloat(trip.driverLat)||null;
+    var dLng=parseFloat(trip.driverLng)||null;
+
+    // ── Smoothly animate the assigned driver marker
+    if(dLat&&dLng){
+      var dm=driverMarkers[trip.driverId];
+      if(dm) smoothMoveMarker(dm.marker, dLat, dLng, 1800);
+    }
+
+    // ── Phase: driver en-route to pickup (accepted)
+    if(trip.status==='accepted'&&dLat&&dLng){
+      drawPhaseRoute(dLat,dLng,userLat,userLng,'pickup');
+      showPhaseBadge('to-pickup');
+
+      // Live remaining distance + ETA to pickup point
+      var distToPickup = haversineKm(dLat,dLng,userLat,userLng);
+      var etaToPickup  = Math.max(1,Math.ceil(distToPickup*2.8));
+      updateStripLiveValues(distToPickup, etaToPickup, 'to pickup');
+      updateTripProgressCard('🚗 Driver approaching', distToPickup.toFixed(1)+' km · ETA '+etaToPickup+' min');
+      // Update route distance label live
+      showRouteDistLabel(dLat,dLng,userLat,userLng);
+    }
+
+    // ── Phase: driver arrived at pickup
+    if(trip.status==='arrived'&&lastTripStatus!=='arrived'){
+      lastTripStatus='arrived';
+      clearInterval(tripPollInterval);
+      drawPhaseRoute(userLat,userLng,dropLat,dropLng,'drop');
+      showPhaseBadge('to-drop');
+      showArrivalPopup();
+      animateProgress(40,70,3000);
+      updateTripProgressCard('📍 Driver here · Starting trip', 'Heading to '+dropName);
+      log('Driver arrived at pickup!','ok');
+      updateLiveTripStatus('arrived');
+    }
+
+    // ── Phase: in_progress — driver moving toward drop
+    if(trip.status==='in_progress'&&dLat&&dLng&&dropLat&&dropLng){
+      if(lastTripStatus!=='in_progress') lastTripStatus='in_progress';
+      drawPhaseRoute(dLat,dLng,dropLat,dropLng,'drop');
+
+      // Real remaining distance to destination
+      var distToDrop = haversineKm(dLat,dLng,dropLat,dropLng);
+      var etaToDrop  = Math.max(1,Math.ceil(distToDrop*2.8));
+      var totalDist  = fareData.dist||haversineKm(userLat,userLng,dropLat,dropLng)||1;
+      var progressPct= Math.min(98, Math.round((1-(distToDrop/totalDist))*60+40));
+
+      updateStripLiveValues(distToDrop, etaToDrop, 'to destination');
+      updateTripProgressCard('🏁 Trip in progress', distToDrop.toFixed(1)+' km left · ~'+etaToDrop+' min');
+      showRouteDistLabel(dLat,dLng,dropLat,dropLng);
+      document.getElementById('trip-progress-bar').style.width=progressPct+'%';
+      document.getElementById('trip-eta-label').textContent='~'+etaToDrop+' min · '+distToDrop.toFixed(1)+' km left';
+
+      // Warn when close
+      if(distToDrop<0.3&&lastTripStatus!=='near_dest'){
+        lastTripStatus='near_dest';
+        showMapToast('🏁','Almost there!',distToDrop.toFixed(2)+' km to destination',4000);
+        log('Driver almost at destination: '+distToDrop.toFixed(2)+' km','ok');
+      }
+    }
+
+    // ── Phase: completed
+    if(trip.status==='completed'&&lastTripStatus!=='completed'){
+      clearInterval(tripPollInterval);
+      onTripAutoCompleted(trip);
+    }
+  }).catch(function(){});
+}
+
+// Update the bottom strip's remaining/ETA values live (without resetting the interval)
+function updateStripLiveValues(distKm, etaMin, subLabel) {
+  var remaining = document.getElementById('lts-remaining');
+  var eta       = document.getElementById('lts-eta');
+  var sub       = document.getElementById('lts-remaining-sub');
+  var barRight  = document.getElementById('lts-bar-right');
+  if(remaining) remaining.textContent = distKm.toFixed(1)+' km';
+  if(eta)       eta.textContent       = etaMin <= 0 ? '0' : etaMin;
+  if(sub)       sub.textContent       = subLabel || 'remaining';
+  if(barRight)  barRight.textContent  = etaMin+' min';
+  // Update the bar fill based on remaining vs total
+  var bar = document.getElementById('lts-eta-bar');
+  if(bar && ltsEtaTotal > 0) {
+    var secLeft = etaMin * 60;
+    var pct = Math.min(100, Math.round((secLeft / ltsEtaTotal)*100));
+    bar.style.width = pct+'%';
+  }
+}
+
+// Update the sidebar Driver tab progress card
+function updateTripProgressCard(statusText, etaText) {
+  var sl = document.getElementById('trip-status-label');
+  var el = document.getElementById('trip-eta-label');
+  if(sl) sl.textContent = statusText;
+  if(el) el.textContent = etaText;
+}
+
+// ── COMPLETE (manual button) ──────────────────────
+function completeTrip() {
+  if(!currentTrip)return;
+  log('Completing trip...','info');
+  fetch(API+'/api/completeTrip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tripId:currentTrip.tripId,userId:USER_ID})})
+  .then(function(r){return r.json();})
+  .then(function(d){
+    clearInterval(tripPollInterval);
+    showMapToast('✅','Trip completed!','Saving to MongoDB…',3000);
+    log('Redis: DEL trip:'+currentTrip.tripId,'redis');
+    log('Redis: HSET driver:'+currentTrip.driverId+' status available','redis');
+    finishTrip(d.trip||currentTrip);
+  }).catch(function(e){log('Complete error: '+e.message,'warn');});
+}
+
+function onTripAutoCompleted(trip) {
+  finishTrip(trip);
+}
+
+// Single finish handler — shows destination popup
+function finishTrip(trip) {
+  lastTripStatus='completed';
+  clearRoutes();
+  var fare=fareData.total||trip.estimatedFare||0;
+  var dist=(fareData.dist||trip.distance||0).toFixed(1);
+  var elapsed=tripStartTime?Math.round((Date.now()-tripStartTime)/60000):fareData.eta||0;
+  // Hide arrival popup if still showing
+  dismissArrival();
+  hideTripBanner();
+  hideLiveTripStrip();
+  showPhaseBadge('done');
+  // Show destination reached popup
+  showDestinationPopup(fare,dist,elapsed);
+  // Sidebar updates
+  document.getElementById('stat-trip-status').textContent='Done';
+  document.getElementById('btn-complete').style.display='none';
+  document.getElementById('btn-cancel').style.display='none';
+  document.getElementById('btn-pay').style.display='block';
+  document.getElementById('btn-rate').style.display='block';
+  animateProgress(70,100,2000);
+  document.getElementById('trip-status-label').textContent='Arrived at destination!';
+  document.getElementById('trip-eta-label').textContent='₹'+fare+' · '+dist+' km';
+  addToHistory();
+  log('Trip completed · Fare: ₹'+fare,'ok');
+  log("MongoDB: db.trips.updateOne({status:'completed'})","mongo");
+}
+
+function cancelRide() {
+  clearInterval(tripPollInterval);
+  clearRoutes();
+  dismissArrival();
+  dismissDest();
+  hideTripBanner();
+  document.getElementById('route-phase-badge').classList.remove('show');
+  document.getElementById('btn-complete').style.display='none';
+  hideLiveTripStrip();
+  document.getElementById('btn-pay').style.display='none';
+  document.getElementById('btn-rate').style.display='none';
+  document.getElementById('btn-cancel').style.display='none';
+  document.getElementById('btn-request').style.display='block';
+  document.getElementById('btn-find').style.display='block';
+  document.getElementById('btn-find').disabled=false;
+  document.getElementById('trip-progress-card').style.display='none';
+  document.getElementById('stat-trip-status').textContent='Idle';
+  lastTripStatus=''; toDropRouteDrawn=false;
+  if(currentTrip)addToHistory(true);
+  currentTrip=null; activeDriver=null;
+  hideLiveTripStrip();
+  log('Ride cancelled','warn');
+}
+
+// ── PAYMENT ───────────────────────────────────────
+function openPayment() {
+  var fare=fareData.total||0, dist=fareData.dist||0, base=fareData.base||30;
+  var dc=fareData.distCharge||0, gst=fareData.gst||0, pd=fareData.promoDisc||0, sa=fareData.surgeAdd||0;
+  var elapsed=tripStartTime?Math.round((Date.now()-tripStartTime)/60000):fareData.eta||0;
+  var tid=currentTrip?currentTrip.tripId:'trip_demo';
+  document.getElementById('pay-trip-id').textContent=tid;
+  document.getElementById('pay-base').textContent='₹'+base;
+  document.getElementById('pay-dist-charge').textContent='₹'+dc;
+  document.getElementById('pay-distance').textContent=dist.toFixed(1)+' km';
+  document.getElementById('pay-duration').textContent=elapsed+' min';
+  document.getElementById('pay-gst').textContent='₹'+gst;
+  if(pd>0){document.getElementById('pay-promo-row').style.display='flex';document.getElementById('pay-promo-val').textContent='-₹'+pd;}
+  if(sa>0){document.getElementById('pay-surge-row').style.display='flex';document.getElementById('pay-surge-val').textContent='+₹'+sa;}
+  document.getElementById('pay-total').textContent='₹'+fare;
+  var upiId='rideflow.'+tid.slice(-6)+'@ybl';
+  document.getElementById('pay-upi').textContent=upiId;
+  drawQR(document.getElementById('qr-canvas'),'upi://pay?pa='+upiId+'&pn=RideFlow&am='+fare+'&tn='+tid+'&cu=INR');
+  document.getElementById('pay-dot').classList.remove('paid');
+  document.getElementById('pay-status-text').textContent='Waiting for payment…';
+  document.getElementById('btn-confirm-pay').textContent='✅ Confirm Payment';
+  document.getElementById('btn-confirm-pay').disabled=false;
+  openModal('payment-modal');
+  log('Payment modal opened · ₹'+fare+' due','info');
+}
+
+function selectPayMethod(el, method) {
+  document.querySelectorAll('.pay-method').forEach(function(b){b.classList.remove('sel');});
+  el.classList.add('sel');
+  document.getElementById('pay-upi-section').style.display=method==='upi'?'block':'none';
+  document.getElementById('pay-card-section').style.display=method==='card'?'block':'none';
+  document.getElementById('pay-cash-section').style.display=method==='cash'?'block':'none';
+}
+
+function confirmPayment() {
+  document.getElementById('pay-dot').classList.add('paid');
+  document.getElementById('pay-status-text').textContent='Payment successful! 🎉';
+  document.getElementById('btn-confirm-pay').textContent='✔ Paid';
+  document.getElementById('btn-confirm-pay').disabled=true;
+  var fare=fareData.total||0;
+  log('Payment confirmed · ₹'+fare+' via UPI','ok');
+  log("MongoDB: db.payments.insertOne({tripId,amount,status:'paid'})","mongo");
+  setTimeout(function(){closeModal('payment-modal');hideTripBanner();resetAfterTrip();},2500);
+}
+
+// ── RATING ────────────────────────────────────────
+function openRating() {
+  ratingGiven=0;
+  document.querySelectorAll('.star').forEach(function(s){s.classList.remove('lit');});
+  document.getElementById('rating-comment').value='';
+  document.querySelectorAll('.quick-tag').forEach(function(t){t.classList.remove('sel');});
+  openModal('rating-modal');
+}
+
+function setRating(n) {
+  ratingGiven=n;
+  var labels=['','Terrible','Poor','Okay','Good','Excellent!'];
+  document.getElementById('rating-title-text').textContent=labels[n];
+  document.querySelectorAll('.star').forEach(function(s,i){s.classList.toggle('lit',i<n);});
+}
+
+function toggleTag(el){el.classList.toggle('sel');}
+
+function submitRating() {
+  if(!ratingGiven){document.getElementById('rating-title-text').textContent='Tap a star to rate';return;}
+  var tags=[];
+  document.querySelectorAll('.quick-tag.sel').forEach(function(t){tags.push(t.textContent.trim());});
+  var comment = document.getElementById('rating-comment').value.trim();
+  var tripId  = currentTrip ? currentTrip.tripId : null;
+  var driverId = activeDriver ? (activeDriver.id||activeDriver.driverId) : null;
+
+  // POST rating to backend → MongoDB + Redis driver hash update
+  fetch(API+'/api/submitRating', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({
+      tripId:   tripId,
+      userId:   USER_ID,
+      driverId: driverId,
+      rating:   ratingGiven,
+      tags:     tags,
+      comment:  comment
+    })
+  }).then(function(r){return r.json();}).then(function(d){
+    if(d.success){
+      log('⭐ Rating saved · '+ratingGiven+'★ · MongoDB + Redis updated','mongo');
+      if(d.newDriverRating) log('Redis: HSET driver:'+driverId+' rating '+d.newDriverRating,'redis');
+    }
+  }).catch(function(){
+    log('Rating saved locally (server offline)','warn');
+  });
+
+  log('Rating submitted: '+ratingGiven+'★ '+tags.join(', '),'ok');
+  log("MongoDB: db.ratings.insertOne({tripId,driverId,rating:"+ratingGiven+"})","mongo");
+  closeModal('rating-modal');
+  document.getElementById('btn-rate').style.display='none';
+}
+
+// ── SOS ───────────────────────────────────────────
+function updateSOSInfo() {
+  document.getElementById('sos-coords').textContent=userLat?userLat.toFixed(5)+', '+userLng.toFixed(5):'Unknown';
+  document.getElementById('sos-trip').textContent=currentTrip?currentTrip.tripId:'No active trip';
+}
+
+function callContact(name) {
+  log('SOS: Calling '+name,'warn');
+  closeModal('sos-modal');
+}
+
+function shareLocation() {
+  log('Live location shared with emergency contacts','ok');
+  closeModal('sos-modal');
+}
+
+// ── SAFETY ────────────────────────────────────────
+function toggleAnonymous() {
+  isAnonymous=!isAnonymous;
+  document.getElementById('anon-icon').textContent=isAnonymous?'✅':'🎭';
+  document.getElementById('anon-sub').textContent=isAnonymous?'Name hidden':'Hide your name';
+  log('Anonymous mode: '+(isAnonymous?'ON':'OFF'),'info');
+}
+
+// ── TRIP CODE MODAL ─────────────────────────────────
+var myTripCode = '';  // generated once per session
+
+function checkTripCode() {
+  // Generate a stable code for this session
+  if(!myTripCode) myTripCode = 'RF-' + Math.floor(Math.random()*9000+1000);
+  document.getElementById('tc-display-code').textContent = myTripCode;
+  document.getElementById('tc-input').value = '';
+  document.getElementById('tc-result').style.display = 'none';
+  openModal('trip-code-modal');
+  log('Trip code generated: ' + myTripCode, 'ok');
+}
+
+function verifyTripCode() {
+  var input = document.getElementById('tc-input').value.trim().toUpperCase();
+  var result = document.getElementById('tc-result');
+  var inp = document.getElementById('tc-input');
+
+  if(!input) {
+    inp.style.borderColor = 'var(--red)';
+    setTimeout(function(){ inp.style.borderColor = ''; }, 1500);
+    return;
+  }
+
+  // Check if it's a valid promo code
+  if(PROMOS[input]) {
+    // Valid promo — apply it to the fare
+    result.style.display = 'block';
+    result.style.background = 'rgba(74,222,128,.12)';
+    result.style.border = '1px solid rgba(74,222,128,.3)';
+    result.style.color = 'var(--green)';
+    result.innerHTML = '✅ Code verified! <strong>' + input + '</strong> applied — ₹' + PROMOS[input] + ' off your fare';
+
+    // Auto-apply to promo section
+    appliedPromo = input;
+    document.getElementById('promo-input-row').style.display = 'none';
+    document.getElementById('promo-tag-wrap').innerHTML =
+      '<div class="promo-tag">🎟️ ' + input + ' <button class="promo-remove" onclick="removePromo()">✕</button></div>';
+    if(dropLat) calculateAndShowFare(dropLat, dropLng);
+
+    log('🎟️ Trip code verified: ' + input + ' → -₹' + PROMOS[input] + ' applied to fare', 'ok');
+    setTimeout(function(){ closeModal('trip-code-modal'); }, 2000);
+
+  } else if(input === myTripCode) {
+    // Matches driver verification code (not a discount, just identity check)
+    result.style.display = 'block';
+    result.style.background = 'rgba(78,205,196,.12)';
+    result.style.border = '1px solid rgba(78,205,196,.3)';
+    result.style.color = 'var(--accent2)';
+    result.innerHTML = '🔐 Driver identity confirmed! <strong>' + input + '</strong> matches';
+    log('🔐 Driver verified via trip code: ' + input, 'ok');
+
+  } else {
+    // Invalid
+    result.style.display = 'block';
+    result.style.background = 'rgba(248,113,113,.12)';
+    result.style.border = '1px solid rgba(248,113,113,.3)';
+    result.style.color = 'var(--red)';
+    result.innerHTML = '❌ Invalid code. Try a promo code like <strong>RIDE20</strong> or <strong>FIRST50</strong>';
+    inp.style.borderColor = 'var(--red)';
+    setTimeout(function(){ inp.style.borderColor = ''; }, 2000);
+    log('❌ Invalid trip/promo code: ' + input, 'warn');
+  }
+}
+
+function reportIssue() {
+  log('Issue reported — support team notified','warn');
+  alert('Issue reported! Our support team will follow up within 24 hours.');
+}
+
+// ── CALL MODAL ────────────────────────────────────
+var callTimerInterval = null;
+var callSeconds = 0;
+var callPhase = 0; // 0=ringing 1=connected
+
+function openCallModal() {
+  var driver = activeDriver || {name:'Driver',vehicle:'Car',plate:'',color:'#FF6B35'};
+  document.getElementById('call-modal-name').textContent = driver.name || 'Driver';
+  document.getElementById('call-status-text').textContent = 'Calling…';
+  document.getElementById('call-vehicle-badge').textContent = (driver.vehicle||'Car') + ' · ' + (driver.plate||'');
+  document.getElementById('call-avatar-ring').style.background = (driver.color||'#FF6B35') + '33';
+  document.getElementById('call-timer').textContent = '';
+  callSeconds = 0; callPhase = 0;
+  document.getElementById('call-modal-overlay').classList.add('open');
+  log('📞 Calling '+driver.name+' (masked number)…','info');
+  // After 2s simulate pickup
+  setTimeout(function(){
+    if(!document.getElementById('call-modal-overlay').classList.contains('open'))return;
+    callPhase=1;
+    document.getElementById('call-status-text').textContent = 'Connected ●';
+    document.getElementById('call-status-text').style.color='var(--green)';
+    callTimerInterval = setInterval(function(){
+      callSeconds++;
+      var m=Math.floor(callSeconds/60), s=callSeconds%60;
+      document.getElementById('call-timer').textContent = (m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+    }, 1000);
+    log('📞 Call connected to '+driver.name,'ok');
+  }, 2000);
+}
+
+function endCall() {
+  clearInterval(callTimerInterval);
+  var t=document.getElementById('call-timer').textContent;
+  document.getElementById('call-modal-overlay').classList.remove('open');
+  document.getElementById('call-status-text').style.color='';
+  if(callPhase===1) log('📞 Call ended · Duration: '+t,'info');
+  else log('📞 Call ended (not answered)','warn');
+}
+
+function callDriver() { openCallModal(); }
+
+// ── MESSAGE MODAL ──────────────────────────────────
+var msgHistory = [];
+
+function openMsgModal() {
+  var driver = activeDriver || {name:'Driver',color:'#FF6B35'};
+  document.getElementById('msg-driver-name').textContent = driver.name || 'Driver';
+  document.getElementById('msg-avatar').style.background = (driver.color||'#FF6B35')+'33';
+  // Seed opening message from driver if first open
+  if(!msgHistory.length){
+    msgHistory = [{from:"driver", text:"I'm on my way! Be there soon 🚗", time:nowTime()}];
+  }
+  renderMsgChat();
+  document.getElementById('msg-modal-overlay').classList.add('open');
+  document.getElementById('msg-input').focus();
+  log('💬 Chat opened with '+driver.name,'info');
+}
+
+function closeMsgModal() {
+  document.getElementById('msg-modal-overlay').classList.remove('open');
+}
+
+function nowTime() {
+  var d=new Date(); return d.getHours()+':'+(d.getMinutes()<10?'0':'')+d.getMinutes();
+}
+
+function renderMsgChat() {
+  var area = document.getElementById('msg-chat-area');
+  area.innerHTML = msgHistory.map(function(m){
+    return '<div class="msg-bubble '+(m.from==='user'?'sent':'recv')+'">'
+      + m.text
+      + '<div class="msg-time">'+m.time+'</div></div>';
+  }).join('');
+  area.scrollTop = area.scrollHeight;
+}
+
+var driverReplies = [
+  "I'm almost there! 2 mins 🚗",
+  "Sure, no problem 👍",
+  "Looking for you at the pickup point 📍",
+  "On my way! Traffic is clear ✅",
+  "I can see you! Coming right now 🟠"
+];
+var driverReplyIdx = 0;
+
+function sendMsg() {
+  var inp = document.getElementById('msg-input');
+  var text = inp.value.trim();
+  if(!text) return;
+  msgHistory.push({from:'user', text:text, time:nowTime()});
+  inp.value = '';
+  renderMsgChat();
+  log('💬 Sent: "'+text+'"','info');
+  // Simulate driver reply after 1-2s
+  setTimeout(function(){
+    var reply = driverReplies[driverReplyIdx % driverReplies.length];
+    driverReplyIdx++;
+    msgHistory.push({from:'driver', text:reply, time:nowTime()});
+    renderMsgChat();
+    log('💬 '+((activeDriver&&activeDriver.name)||'Driver')+': "'+reply+'"','info');
+  }, 1000 + Math.random()*1200);
+}
+
+function sendQuickMsg(el) {
+  document.getElementById('msg-input').value = el.textContent.trim();
+  sendMsg();
+}
+
+function messageDriver() { openMsgModal(); }
+
+// ── SHARE MODAL ────────────────────────────────────
+function openShareModal() {
+  var tripId = currentTrip ? currentTrip.tripId : 'trip_demo';
+  var link = 'rideflow.app/track/' + tripId;
+  document.getElementById('share-link-text').textContent = link;
+  document.getElementById('share-sub').textContent = currentTrip
+    ? 'Live tracking · ' + tripId
+    : 'Share your trip details';
+  document.getElementById('share-copied').classList.remove('show');
+  document.getElementById('share-modal-overlay').classList.add('open');
+  log('📤 Share modal opened · '+link,'info');
+}
+
+function closeShareModal() {
+  document.getElementById('share-modal-overlay').classList.remove('open');
+}
+
+function copyShareLink() {
+  var link = document.getElementById('share-link-text').textContent;
+  // Best-effort clipboard copy
+  if(navigator.clipboard) {
+    navigator.clipboard.writeText(link).catch(function(){});
+  }
+  document.getElementById('share-copied').classList.add('show');
+  log('📋 Link copied: '+link,'ok');
+}
+
+function shareVia(platform) {
+  var link = document.getElementById('share-link-text').textContent;
+  var msg = 'Track my RideFlow trip live: https://' + link;
+  var urls = {
+    WhatsApp: 'https://wa.me/?text='+encodeURIComponent(msg),
+    SMS: 'sms:?body='+encodeURIComponent(msg),
+    Email: 'mailto:?subject=Track my ride&body='+encodeURIComponent(msg),
+    Maps: 'https://maps.google.com/?q='+encodeURIComponent(link)
+  };
+  log('📤 Shared via '+platform,'ok');
+  closeShareModal();
+  // Simulate opening (won't actually open in demo)
+  showMapToast('📤','Shared via '+platform,'Trip link sent!',3000);
+}
+
+function shareTrip() { openShareModal(); }
+
+// ── SCHEDULE ─────────────────────────────────────
+var schedSel='now';
+function selectSched(val) {
+  schedSel=val;
+  document.querySelectorAll('.schedule-opt').forEach(function(o){o.classList.remove('sel');});
+  document.getElementById('sched-'+val).classList.add('sel');
+  document.getElementById('custom-datetime').style.display=val==='custom'?'block':'none';
+}
+
+function confirmSchedule() {
+  var label='Ride now';
+  if(schedSel==='15')label='In 15 min';
+  else if(schedSel==='30')label='In 30 min';
+  else if(schedSel==='custom'){var dt=document.getElementById('custom-datetime').value;label=dt?new Date(dt).toLocaleString('en-IN',{hour12:true,month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'Custom';}
+  scheduledTime=schedSel;
+  document.getElementById('schedule-display').textContent=label;
+  document.getElementById('schedule-toggle-btn').classList.toggle('active',schedSel!=='now');
+  document.getElementById('schedule-label').textContent=schedSel==='now'?'Schedule':'Scheduled';
+  closeModal('schedule-modal');
+  if(schedSel!=='now')log('Ride scheduled: '+label,'ok');
+}
+
+// ── HISTORY ───────────────────────────────────────
+function addToHistory(cancelled) {
+  var item={
+    id:currentTrip?currentTrip.tripId:'trip_'+Date.now(),
+    date:new Date().toLocaleString('en-IN',{hour12:true,month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),
+    from:document.getElementById('input-pickup').value||'Your location',
+    to:dropName||'Destination',
+    fare:'₹'+(fareData.total||0),
+    dist:(fareData.dist||0).toFixed(1)+' km',
+    type:RIDE_TYPES[selectedRideType]?RIDE_TYPES[selectedRideType].emoji+' '+RIDE_TYPES[selectedRideType].label:'Mini',
+    status:cancelled?'cancelled':'completed'
+  };
+  tripHistory.unshift(item);
+  renderHistory();
+}
+
+function buildHistory() {
+  // Seed with some demo history
+  var samples=[
+    {id:'trip_a1b2c3',date:'17 Mar, 09:15 AM',from:'Koramangala 5th Block',to:'MG Road Metro',fare:'₹142',dist:'4.2 km',type:'🚗 Mini',status:'completed'},
+    {id:'trip_d4e5f6',date:'16 Mar, 07:45 PM',from:'Your location',to:'Electronic City',fare:'₹320',dist:'14.8 km',type:'🚙 Sedan',status:'completed'},
+    {id:'trip_g7h8i9',date:'15 Mar, 02:30 PM',from:'Indiranagar',to:'Whitefield',fare:'₹0',dist:'12.1 km',type:'🚗 Mini',status:'cancelled'},
+  ];
+  tripHistory=samples;
+  renderHistory();
+}
+
+function renderHistory() {
+  var box=document.getElementById('history-list');
+  if(!tripHistory.length){box.innerHTML='<div style="text-align:center;color:var(--muted);font-size:12px;padding:20px 0">No trips yet</div>';return;}
+  box.innerHTML=tripHistory.slice(0,8).map(function(t){
+    return '<div class="history-item">'
+      +'<div class="history-header"><span class="history-date">'+t.date+'</span><span class="history-fare">'+t.fare+'</span></div>'
+      +'<div class="history-route">'+t.from+' → '+t.to+'</div>'
+      +'<div class="history-meta"><span>'+t.type+'</span><span>'+t.dist+'</span><span class="history-badge '+(t.status==='completed'?'badge-completed':'badge-cancelled')+'">'+t.status+'</span></div>'
+      +'</div>';
+  }).join('');
+}
+
+// ── MODAL HELPERS ─────────────────────────────────
+function openModal(id){document.getElementById(id).classList.add('open');}
+function closeModal(id){document.getElementById(id).classList.remove('open');}
+
+// Close modal on backdrop click
+document.querySelectorAll('.modal-backdrop').forEach(function(m){
+  m.addEventListener('click',function(e){if(e.target===m)m.classList.remove('open');});
+});
+
+// ── RESET ─────────────────────────────────────────
+function resetAfterTrip() {
+  document.getElementById('btn-pay').style.display='none';
+  document.getElementById('btn-rate').style.display='none';
+  document.getElementById('btn-request').style.display='block';
+  document.getElementById('btn-find').style.display='block';
+  document.getElementById('fare-box').classList.remove('visible');
+  document.getElementById('ride-type-section').style.display='none';
+  document.getElementById('promo-section').style.display='none';
+  document.getElementById('schedule-row').style.display='none';
+  document.getElementById('trip-progress-card').style.display='none';
+  document.getElementById('input-destination').value='';
+  document.getElementById('btn-request').disabled=true;
+  if(dropMarker){map.removeLayer(dropMarker);dropMarker=null;}
+  dropLat=null; dropLng=null; dropName='';
+  currentTrip=null; activeDriver=null;
+  fareData={}; tripStartTime=null; appliedPromo=null;
+  removePromo();
+  document.getElementById('stat-trip-status').textContent='Idle';
+  lastTripStatus=''; toDropRouteDrawn=false;
+  clearRoutes();
+  dismissArrival();
+  dismissDest();
+  document.getElementById('route-phase-badge').classList.remove('show');
+  log('Ready for new ride','ok');
+}
+
+// ── DRAW ROUTE ────────────────────────────────────
+// routeLine = driver→pickup (orange dashed)
+// dropRouteLine = pickup→drop (teal solid) — shown after arrival
+var dropRouteLine = null;
+
+function drawRoute(lat1,lng1,lat2,lng2) {
+  if(routeLine)map.removeLayer(routeLine);
+  routeLine=L.polyline([[lat1,lng1],[lat2,lng2]],{color:'#FF6B35',weight:3,opacity:.7,dashArray:'8,6'}).addTo(map);
+  showRouteDistLabel(lat1,lng1,lat2,lng2);
+}
+
+// Draw the correct route for each phase
+function drawPhaseRoute(lat1,lng1,lat2,lng2,phase) {
+  if(phase==='pickup'){
+    // Orange dashed: driver → your location
+    if(routeLine)map.removeLayer(routeLine);
+    routeLine=L.polyline([[lat1,lng1],[lat2,lng2]],{color:'#FF6B35',weight:3,opacity:.8,dashArray:'10,7'}).addTo(map);
+    if(dropRouteLine){map.removeLayer(dropRouteLine);dropRouteLine=null;}
+  } else if(phase==='drop'){
+    // Teal solid: your location → destination
+    if(routeLine){map.removeLayer(routeLine);routeLine=null;}
+    if(dropRouteLine)map.removeLayer(dropRouteLine);
+    if(dropLat&&dropLng){
+      dropRouteLine=L.polyline([[lat1,lng1],[lat2,lng2]],{color:'#4ECDC4',weight:4,opacity:.9}).addTo(map);
+      // Zoom to show full trip route
+      map.fitBounds([[lat1,lng1],[lat2,lng2]],{padding:[70,70]});
+      showRouteDistLabel(lat1,lng1,lat2,lng2);
+    }
+  }
+}
+
+function clearRoutes() {
+  if(routeLine){map.removeLayer(routeLine);routeLine=null;}
+  if(dropRouteLine){map.removeLayer(dropRouteLine);dropRouteLine=null;}
+  document.getElementById('route-dist-label').classList.remove('show');
+}
+
+// Phase badge (bottom-right of map)
+function showPhaseBadge(phase) {
+  var badge=document.getElementById('route-phase-badge');
+  var dot=document.getElementById('phase-dot');
+  var lbl=document.getElementById('phase-label');
+  badge.classList.add('show');
+  if(phase==='to-pickup'){dot.style.background='#FF6B35';lbl.textContent='🚗 Driver approaching you';}
+  else if(phase==='to-drop'){dot.style.background='#4ECDC4';lbl.textContent='🏁 Heading to destination';}
+  else if(phase==='done'){dot.style.background='#4ade80';lbl.textContent='✅ Arrived!';}
+}
+
+// Map toast (slides down from top)
+var mapToastTimer=null;
+function showMapToast(icon,text,sub,duration) {
+  document.getElementById('mt-icon').textContent=icon;
+  document.getElementById('mt-text').textContent=text;
+  document.getElementById('mt-sub').textContent=sub||'';
+  var t=document.getElementById('map-toast');
+  t.classList.add('show');
+  clearTimeout(mapToastTimer);
+  if(duration!==0){
+    mapToastTimer=setTimeout(function(){t.classList.remove('show');},duration||4000);
+  }
+}
+
+// Arrival popup
+function showArrivalPopup() {
+  if(activeDriver){
+    document.getElementById('arrival-driver-name').textContent=activeDriver.name||'–';
+    document.getElementById('arrival-driver-meta').textContent=(activeDriver.vehicle||'–')+' · ⭐'+activeDriver.rating;
+    document.getElementById('arrival-plate').textContent=activeDriver.plate||'–';
+    document.getElementById('arrival-avatar').style.background=(activeDriver.color||'#FF6B35')+'33';
+    document.getElementById('arrival-sub').textContent='Look for '+RIDE_TYPES[selectedRideType].emoji+' '+activeDriver.plate;
+  }
+  document.getElementById('arrival-popup').classList.add('show');
+  showMapToast('🚗','Driver has arrived!','Check the arrival card below',0);
+  log('ARRIVAL POPUP shown — driver at pickup','ok');
+}
+
+function dismissArrival() {
+  document.getElementById('arrival-popup').classList.remove('show');
+  document.getElementById('map-toast').classList.remove('show');
+  if(currentTrip) {
+    updateLiveTripStatus('in_progress');
+    // Resume polling — now will track real distance to drop
+    if(tripPollInterval) clearInterval(tripPollInterval);
+    tripPollInterval = setInterval(function(){pollTripStatus(currentTrip.tripId);}, 1500);
+    log('Trip started — tracking distance to destination','ok');
+  }
+}
+
+// Destination popup
+function showDestinationPopup(fare,dist,elapsed) {
+  document.getElementById('dest-dist').textContent=dist+' km';
+  document.getElementById('dest-time').textContent=elapsed+' min';
+  document.getElementById('dest-fare').textContent='₹'+fare;
+  document.getElementById('dest-sub-text').textContent='You reached '+dropName;
+  document.getElementById('destination-popup').classList.add('show');
+  showMapToast('🎉','You have arrived!','₹'+fare+' · '+dist+' km',0);
+  log('DESTINATION POPUP shown — trip complete','ok');
+}
+
+function dismissDest() {
+  document.getElementById('destination-popup').classList.remove('show');
+  document.getElementById('map-toast').classList.remove('show');
+  document.getElementById('route-phase-badge').classList.remove('show');
+}
+
+function showTripBanner(text,sub) {
+  document.getElementById('trip-status-text').textContent=text;
+  document.getElementById('trip-status-sub').textContent=sub;
+  document.getElementById('trip-banner').classList.add('visible');
+}
+function hideTripBanner(){document.getElementById('trip-banner').classList.remove('visible');}
+
+function log(msg,type) {
+  var box=document.getElementById('log-box');
+  var time=new Date().toLocaleTimeString('en-US',{hour12:false});
+  var cls={redis:'log-redis',mongo:'log-mongo',ok:'log-ok',info:'log-info',warn:'log-warn'}[type]||'';
+  var el=document.createElement('div');
+  el.className='log-entry';
+  el.innerHTML='<span class="log-time">'+time+'</span><span class="log-msg '+cls+'">'+msg+'</span>';
+  box.appendChild(el); box.scrollTop=box.scrollHeight;
+}
+function clearLog(){document.getElementById('log-box').innerHTML='';}
+
+// ── ROUTE DISTANCE LABEL ─────────────────────────────
+function showRouteDistLabel(lat1,lng1,lat2,lng2) {
+  var dist = haversineKm(lat1,lng1,lat2,lng2);
+  var eta = Math.ceil(dist * 2.8); // rough min
+  document.getElementById('rdl-dist').textContent = dist.toFixed(1)+' km';
+  document.getElementById('rdl-eta').textContent = '~'+eta+' min';
+  var label = document.getElementById('route-dist-label');
+  label.classList.add('show');
+  // Position vertically: 22% from top
+  label.style.top = '22%';
+}
+
+// ── LIVE TRIP STRIP ───────────────────────────────────
+function showLiveTripStrip(phase, etaMin, distKm) {
+  ltsEtaTotal = etaMin * 60; // convert to seconds for precision
+  ltsEtaRemaining = ltsEtaTotal;
+  ltsTotalDist = distKm || fareData.dist || 1;
+  clearInterval(ltsEtaInterval);
+
+  document.getElementById('lts-fare').textContent = '₹'+(fareData.total||0);
+  document.getElementById('lts-bar-right').textContent = etaMin+' min';
+  document.getElementById('lts-bar-left').textContent = 'Now';
+  updateLiveTripStatus(phase);
+  document.getElementById('live-trip-strip').classList.add('show');
+
+  ltsEtaInterval = setInterval(function(){
+    ltsEtaRemaining = Math.max(0, ltsEtaRemaining - 1);
+    var minsLeft = Math.ceil(ltsEtaRemaining / 60);
+    var pct = ltsEtaTotal > 0 ? (ltsEtaRemaining / ltsEtaTotal) * 100 : 0;
+    // Remaining distance proportional to eta
+    var distLeft = ((ltsEtaRemaining / ltsEtaTotal) * ltsTotalDist).toFixed(1);
+
+    document.getElementById('lts-eta').textContent = minsLeft <= 0 ? '0' : minsLeft;
+    document.getElementById('lts-remaining').textContent = distLeft+' km';
+    document.getElementById('lts-eta-bar').style.width = pct+'%';
+    document.getElementById('lts-bar-right').textContent = minsLeft+' min';
+
+    if(ltsEtaRemaining <= 0) clearInterval(ltsEtaInterval);
+  }, 1000);
+}
+
+function updateLiveTripStatus(phase) {
+  var pulse = document.getElementById('lts-pulse');
+  var text = document.getElementById('lts-status-text');
+  var sub = document.getElementById('lts-remaining-sub');
+  pulse.className = 'lts-pulse';
+  if(phase === 'approaching') {
+    text.textContent = '🚗 Driver is on the way';
+    pulse.classList.add('lts-pulse');
+    sub.textContent = 'to pickup';
+  } else if(phase === 'arrived') {
+    text.textContent = '📍 Driver arrived at pickup!';
+    pulse.classList.add('green');
+    sub.textContent = 'to destination';
+    // Reset countdown for the drop leg using real pickup→drop distance
+    var realDropDist = (dropLat&&dropLng&&userLat) ? haversineKm(userLat,userLng,dropLat,dropLng) : (fareData.dist||5);
+    var realDropEta  = Math.ceil(realDropDist*2.8);
+    ltsEtaTotal     = realDropEta * 60;
+    ltsEtaRemaining = ltsEtaTotal;
+    ltsTotalDist    = realDropDist;
+    document.getElementById('lts-bar-right').textContent = realDropEta+' min';
+    document.getElementById('lts-remaining').textContent = realDropDist.toFixed(1)+' km';
+    document.getElementById('lts-eta').textContent       = realDropEta;
+  } else if(phase === 'in_progress') {
+    text.textContent = '🏁 Trip in progress';
+    pulse.classList.add('teal');
+    sub.textContent = 'to destination';
+  }
+}
+
+function hideLiveTripStrip() {
+  clearInterval(ltsEtaInterval);
+  document.getElementById('live-trip-strip').classList.remove('show');
+}
+
+// ── LEADERBOARD ──────────────────────────────────────
+function loadLeaderboard() {
+  fetch(API+'/api/leaderboard').then(function(r){return r.json();}).then(function(d){
+    if(!d.success)return;
+    var medals=['🥇','🥈','🥉','4️⃣','5️⃣'];
+    var html=d.leaderboard.map(function(dr,i){
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:2px 0;border-bottom:1px solid var(--border)">'
+        +'<span>'+medals[i]+' '+dr.name+'</span>'
+        +'<span style="font-family:var(--font-mono);font-size:10px;color:var(--muted)">'+dr.trips+' trips · ⭐'+dr.rating+'</span>'
+        +'</div>';
+    }).join('');
+    document.getElementById('leaderboard-list').innerHTML=html;
+    log('Redis: ZRANGE leaderboard:drivers 0 4 REV WITHSCORES','redis');
+  }).catch(function(){
+    document.getElementById('leaderboard-list').innerHTML='<div style="color:var(--muted);font-family:var(--font-mono);font-size:10px">Start tracking to load</div>';
+  });
+}
+
+// ── SURGE UPDATE ─────────────────────────────────────
+function updateSurgeDisplay(mult) {
+  var el=document.getElementById('sys-surge-val');
+  if(el)el.textContent=(mult||1.0)+'×';
+}
+</script>
+</body>
+</html>
